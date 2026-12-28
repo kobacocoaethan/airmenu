@@ -39,6 +39,7 @@ button{font-size:13px;font-weight:400;letter-spacing:.06em;color:#333639;backgro
 #msg,#info{font-size:12px;letter-spacing:.06em;color:#fff}
 #swap{left:16px;bottom:calc(56px + env(safe-area-inset-bottom,0px));padding:10px 14px}
 #start{padding:14px 28px}
+#menu.fall{transform:translateY(100vh);opacity:0;transition:transform .35s ease-in,opacity .35s ease-in;pointer-events:none}
 </style></head><body>
 <video id="video" playsinline muted></video>
 <canvas id="fx"></canvas><div id="menu"></div><button id="swap" hidden>外カメラに切替</button><div id="cursor"></div>
@@ -53,11 +54,17 @@ function createSwiper(){
   let hist=[],cool=0;
   return {
     reset(){hist=[]},
-    push(x,y,t,W,H){
+    push(x,y,t,W,H,open){
       hist=hist.filter(q=>t-q.t<800);
       if(t<cool){hist=[];return null}
       for(const q of hist){
         const dx=x-q.x,dy=y-q.y;
+        // 開いている時だけ:斜め下(約30〜60度)の素早い動き
+        const slant=open&&dy>0&&dy<Math.abs(dx)*1.8&&Math.abs(dx)<dy*1.8;
+        if(slant){
+          if(dy>H*0.11&&Math.abs(dx)>H*0.07&&t-q.t<=400){cool=t+1100;hist=[];return {dir:'diag',from:q}}
+          continue;
+        }
         const dir=dy>H*0.09&&dy>Math.abs(dx)*1.1?'down':
           Math.abs(dx)>W*0.2&&Math.abs(dx)>Math.abs(dy)*1.4?(dx<0?'left':'right'):null;
         if(dir){cool=t+1100;hist=[];return {dir,from:q}}
@@ -91,7 +98,7 @@ function createGesture(){
       // 閉じている時は準備OK後なら指の形を問わない。開いている時は2コマまで形の乱れを許す
       const pose=!near&&(open?up(8)&&up(12):t<=armed);
       bad=pose?0:bad+1;
-      if(pose)swipe=sw.push(p[9].x,p[9].y,t,w,h);else if(bad>2)sw.reset();
+      if(pose)swipe=sw.push(p[9].x,p[9].y,t,w,h,open);else if(bad>4)sw.reset();
       if(swipe&&swipe.dir==='down'&&!open&&t>armed)swipe=null;
       const raw={x:(p[4].x+p[8].x)/2,y:(p[4].y+p[8].y)/2};
       cur=cur?{x:cur.x+(raw.x-cur.x)*0.5,y:cur.y+(raw.y-cur.y)*0.5}:raw; // ぶれを抑える
@@ -171,7 +178,13 @@ function openMenu(x,y){
     });
   });
 }
-function closeMenu(){$('menu').style.display='none';$('menu').innerHTML='';$('info').textContent=''}
+let falling;
+// 全部のウィンドウを下に落としてから閉じる
+function dropMenu(){
+  $('menu').classList.add('fall');beep(440);
+  clearTimeout(falling);falling=setTimeout(closeMenu,350);
+}
+function closeMenu(){clearTimeout(falling);$('menu').classList.remove('fall');$('menu').style.display='none';$('menu').innerHTML='';$('info').textContent=''}
 
 const gesture=createGesture();let hover=null,aim=null;
 const isOpen=()=>$('menu').style.display==='flex';
@@ -188,6 +201,7 @@ function onSwipe(s){
     if(s.dir==='down'||s.dir===(right?'left':'right')){side=right?'left':'right';openMenu(s.from.x,s.from.y-60)}
   }
   else if(s.dir==='down')return;
+  else if(s.dir==='diag')dropMenu();
   else if(s.dir===(side==='left'?'left':'right')){
     // 開始した高さにいちばん近い項目の詳細を出す
     const list=[...m.firstChild.children];
@@ -222,13 +236,26 @@ function onHand(points,t,world){
 }
 let facing='user',seen=0,seenAt=0;
 const stream=f=>navigator.mediaDevices.getUserMedia({video:{facingMode:f,width:{ideal:1280}},audio:false});
+let model=null,build=null,busy=false,fails=0;
+// エラーやカメラ切替の後は、認識エンジンを作り直す
+async function rebuild(){
+  if(!build)return;
+  busy=true;
+  try{model?.close()}catch(e){}
+  model=null;
+  try{model=await build(fails>=2);$('msg').textContent=facing==='user'?'手をカメラに映してください':'外カメラ:手の甲を向け、30〜50cm離して手首まで映してください'}
+  catch(e){$('msg').textContent='手の認識を再開できません。ページを再読み込みしてください'}
+  busy=false;
+}
 async function useCamera(f){
+  busy=true;
   const v=$('video');v.srcObject?.getTracks().forEach(x=>x.stop());
   v.srcObject=await stream(f);await v.play();
   facing=f;v.classList.toggle('rear',f==='environment');
   $('swap').textContent=f==='user'?'外カメラに切替':'内カメラに切替';
   closeMenu();gesture.reset();seen=0;
-  if(f==='environment')$('msg').textContent='外カメラ:手の甲を向け、腕を少し伸ばして手首まで映してください';
+  fails=0;drawHand(null);
+  if(build)await rebuild();else busy=false;
 }
 $('swap').onclick=async()=>{
   const old=facing;$('swap').disabled=true;
@@ -254,15 +281,23 @@ $('start').onclick=async()=>{
     const make=delegate=>within(HandLandmarker.createFromOptions(files,{
       baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate},
       runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:0.4,minHandPresenceConfidence:0.4,minTrackingConfidence:0.4}));
-    const model=await make('GPU').catch(()=>make('CPU'));
+    build=cpu=>cpu?make('CPU'):make('GPU').catch(()=>make('CPU'));
+    model=await build();
     msg.textContent='2本指で内側へスライド(または振り下ろし)すると、反対側に開く / つまむと決定 / 内側へスライドで詳細';
     let last=-1;
     (function loop(){
-      if(video.currentTime!==last){
+      // 映像の準備ができていないコマは渡さない
+      if(!busy&&model&&video.readyState>=2&&video.videoWidth>0&&video.videoHeight>0&&video.currentTime!==last){
         last=video.currentTime;
         const t=performance.now();
         let res;
-        try{res=model.detectForVideo(video,t)}catch(e){$('msg').textContent='認識エラー: '+e.message;requestAnimationFrame(loop);return}
+        try{res=model.detectForVideo(video,t)}
+        catch(e){
+          console.warn(e);fails++;onHand(null,t);
+          $('msg').textContent=fails>5?'認識できません。ページを再読み込みしてください':'認識を立て直しています…';
+          if(fails<=5)rebuild();else model=null;
+          requestAnimationFrame(loop);return;
+        }
         const info=(res.handedness||res.handednesses)?.[0]?.[0];
         let p=info&&(facing==='environment'||info.score>=0.6)?res.landmarks[0].map(q=>toScreen(q,video.videoWidth,video.videoHeight,innerWidth,innerHeight,facing==='user')):null;
         if(p&&d(p[0],p[9])<innerHeight*0.06)p=null; // 遠くの小さな手は無視
