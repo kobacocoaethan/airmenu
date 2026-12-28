@@ -40,6 +40,30 @@ button{font-size:13px;font-weight:400;letter-spacing:.06em;color:#333639;backgro
 #swap{left:16px;bottom:calc(56px + env(safe-area-inset-bottom,0px));padding:10px 14px}
 #start{padding:14px 28px}
 #menu.fall{transform:translateY(100vh);opacity:0;transition:transform .35s ease-in,opacity .35s ease-in;pointer-events:none}
+#menu{inset:0;pointer-events:none;gap:0}
+#menu>*{position:absolute;box-sizing:border-box}
+#menu .main,#menu .detail{border:1px solid #ffffffb0;background:#e8e9eb55;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+#menu .ring{border:1px solid #55585c99;border-radius:50%}
+#menu .detail{height:86px;overflow:hidden;background:#eceded99}
+.page{position:absolute;inset:14px 16px;color:#333639;font-size:12px}
+.page b{font-weight:500;font-size:14px;letter-spacing:.08em}.page p{margin:8px 0 0;color:#66696d}
+#menu .sub{inset:0}
+#menu svg.lines{position:absolute;inset:0;width:100%;height:100%;padding:0;fill:none;stroke:#55585c;stroke-width:1;stroke-dasharray:1}
+#menu .gone svg.lines{opacity:0;transition:opacity .2s}
+#menu button.cat,#menu button.leaf{position:absolute;animation:none;pointer-events:auto;translate:-50% -50%;border:1px solid #77797d;background:#eeeff1d9;color:#333639;box-shadow:none;transition:background-color .2s,border-color .2s,color .2s}
+#menu button.cat{width:54px;height:54px;min-height:0;padding:0;border-radius:50%;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px}
+#menu .cat span{font-size:8px;letter-spacing:0;white-space:nowrap;transform:scale(.95)}
+#menu button.leaf{min-height:44px;padding:10px 12px;border-radius:0;justify-content:flex-start}
+#menu .gone button{pointer-events:none}
+#menu button.hover{border:2px solid #333639;transform:none}
+#menu button.on{background:#f29a1f;border-color:#f29a1f;color:#fff}
+#menu .main,#menu .detail,#menu .ring{transition:opacity .25s,scale .28s}
+#menu.out>.main,#menu.out>.detail,#menu.out>.ring{opacity:0;scale:.1}
+#menu.out button{pointer-events:none}
+/* 作者: DarkBlackSwords(個人利用のみ)。ファイルは assets/fonts に置く */
+@font-face{font-family:"SAO UI";font-weight:100 500;font-display:swap;src:url("assets/fonts/SAOUI-Regular.otf") format("opentype")}
+@font-face{font-family:"SAO UI";font-weight:600 900;font-display:swap;src:url("assets/fonts/SAOUI-Bold.otf") format("opentype")}
+body,button,.page{font-family:"SAO UI","Hiragino Sans","Yu Gothic",sans-serif}
 </style></head><body>
 <video id="video" playsinline muted></video>
 <canvas id="fx"></canvas><div id="menu"></div><button id="swap" hidden>外カメラに切替</button><div id="cursor"></div>
@@ -147,68 +171,135 @@ function beep(f){
   g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.15);
   o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.15);
 }
-function column(names,onPick){
-  const c=document.createElement('div');c.className='col';
-  names.forEach((n,i)=>{
-    const b=document.createElement('button');
-    b.innerHTML=icon(n);b.append(n);b.style.animationDelay=i*50+'ms';
-    b.onclick=()=>{[...c.children].forEach(x=>x.classList.toggle('on',x===b));beep(880);onPick(n)};
-    c.append(b);
-  });
-  $('menu').append(c);
+const DESC={'ステータス':'名前とレベルを確認します','メッセージ':'受信と送信を管理します','マップ':'現在地と目的地を表示します','持ち物':'所持している道具の一覧です','設定':'音と表示を調整します'};
+const EASE='cubic-bezier(.22,.8,.24,1)';
+let side='right',wheel=null,sub=null,falling,raf;
+const NS='http://www.w3.org/2000/svg';
+function make(cls,parent,tag='div'){const e=document.createElement(tag);e.className=cls;parent.append(e);return e}
+function place(e,x,y){e.style.left=x+'px';e.style.top=y+'px'}
+// 点 → 細い線の枠 → パネル の順に展開
+function unfold(e,origin){
+  e.style.transformOrigin=origin;
+  e.animate([{transform:'scale(.01,.006)',opacity:1,background:'transparent'},{transform:'scale(1,.006)',offset:.35,background:'transparent'},{transform:'scale(1,1)',offset:.75,background:'transparent'},{transform:'scale(1,1)',opacity:1}],{duration:380,easing:EASE});
 }
-// はみ出さない位置に収める(左に子メニューが開く分も確保)
-let side='right';
-function place(y){
-  const m=$('menu'),r=side==='right';
-  m.style.right=r?'16px':'';m.style.left=r?'':'16px';
-  m.style.flexDirection=r?'row-reverse':'row';
-  m.style.setProperty('--from',r?'-60px':'60px'); // 手の側から滑り出る
-  m.style.top=Math.max(110,Math.min(y,innerHeight-360))+'px';
+// 円弧上の配置。回転はばねで動かし、慣性を残して止める
+function frame(now){
+  if(!wheel)return;
+  const w=wheel;
+  w.vel=w.vel*0.76+(w.target-w.rot)*0.06;w.rot+=w.vel;
+  w.items.forEach((b,i)=>{
+    const off=i-w.rot,a=off*0.66;
+    const k=Math.max(0,Math.min(1,(now-w.born-140-Math.abs(i-2)*55)/300)),e=1-Math.pow(1-k,3);
+    const r=w.R*(w.out?0:e),ang=a-(1-e)*0.7;
+    place(b,w.cx+w.dir*Math.cos(ang)*r,w.cy+Math.sin(ang)*r);
+    b.style.opacity=e*Math.max(0,Math.min(1,(1.75-Math.abs(a))*2.5));
+    b.style.pointerEvents=Math.abs(a)<1.5?'auto':'none';
+    b.style.scale=0.6+0.4*e+(i===w.sel?0.14:0);
+  });
+  raf=requestAnimationFrame(frame);
 }
 function openMenu(x,y){
-  closeMenu();aim=null;place(y);$('menu').style.display='flex';beep(1320);setTimeout(()=>beep(1760),90); // 鈴のような音
-  column(Object.keys(MENU),name=>{
-    const m=$('menu');while(m.children.length>1)m.lastChild.remove();
-    $('info').textContent=name;
-    column(MENU[name],item=>{
-      if(item==='閉じる')return closeMenu();
+  closeMenu();aim=null;
+  const m=$('menu'),left=side==='left',W=innerWidth,H=innerHeight;
+  m.style.display='flex';beep(1320);setTimeout(()=>beep(1760),90);
+  const R=W<420?100:122,dir=left?1:-1,cx=left?34:W-34,cy=Math.max(180,Math.min(y,H-340));
+  const panel=make('main',m);panel.style.width=R+52+'px';panel.style.height=2*R+70+'px';
+  place(panel,left?8:W-R-60,cy-R-35);unfold(panel,left?'0 50%':'100% 50%');
+  const ring=make('ring',m);ring.style.width=ring.style.height=2*R+'px';place(ring,cx-R,cy-R);
+  ring.animate([{transform:'rotate('+(-90*dir)+'deg) scale(.2)',opacity:0},{transform:'none',opacity:1}],{duration:460,easing:EASE});
+  const detail=make('detail',m);detail.style.width=Math.min(260,W-32)+'px';
+  place(detail,left?16:W-16-Math.min(260,W-32),cy+R+48);unfold(detail,left?'0 0':'100% 0');
+  wheel={cx,cy,R,dir,detail,rot:1,target:2,vel:0,sel:-1,born:performance.now(),items:[]};
+  Object.keys(MENU).forEach((name,i)=>{
+    const b=make('cat',m,'button');b.innerHTML=icon(name)+'<span>'+name+'</span>';
+    b.onclick=()=>choose(i,name);wheel.items.push(b);
+  });
+  show('メニュー','項目をつまんで選んでください',1);
+  frame(performance.now());
+}
+// 古い情報は横へ抜け、新しい情報は反対側から入る
+function show(title,text,way=wheel.dir){
+  const box=wheel.detail;
+  for(const old of box.children){
+    old.classList.add('old');
+    old.animate([{opacity:1},{transform:'translateX('+(-40*way)+'px)',opacity:0}],{duration:220,easing:EASE,fill:'forwards'}).onfinish=()=>old.remove();
+  }
+  const n=make('page',box);make('',n,'b').textContent=title;make('',n,'p').textContent=text;
+  n.animate([{transform:'translateX('+40*way+'px)',opacity:0},{transform:'none',opacity:1}],{duration:280,easing:EASE});
+}
+function choose(i,name){
+  if(!wheel)return;
+  const again=wheel.sel===i;
+  wheel.sel=i;wheel.target=i;
+  wheel.items.forEach((b,k)=>b.classList.toggle('on',k===i));
+  beep(880);
+  if(again&&sub)return;
+  show(name,DESC[name]);fold(false);openSub(name);
+}
+// 選んだカテゴリーの定位置から、弧を描いて子項目が派生する
+function openSub(name){
+  const {cx,cy,R,dir}=wheel,m=$('menu'),W=innerWidth;
+  const root=make('sub',m),svg=document.createElementNS(NS,'svg');svg.setAttribute('class','lines');root.append(svg);
+  const px=cx+dir*R,list=MENU[name],width=Math.max(110,Math.min(150,W-R-100));
+  sub={root,px,py:cy,buttons:[]};
+  list.forEach((item,i)=>{
+    const off=i-(list.length-1)/2,x=cx+dir*(R+48+width/2+(1-Math.abs(off))*12),y=cy+off*66;
+    const line=document.createElementNS(NS,'path');
+    line.setAttribute('d',`M${px+dir*32} ${cy} C${px+dir*52} ${cy} ${px+dir*28} ${y} ${x-dir*width/2} ${y}`);
+    line.setAttribute('pathLength','1');svg.append(line);
+    line.animate([{strokeDashoffset:1},{strokeDashoffset:0}],{duration:320,delay:i*45,easing:EASE,fill:'backwards'});
+    const b=make('leaf',root,'button');b.textContent=item;b.style.width=width+'px';place(b,x,y);
+    const from=`translate(${px-x}px,${cy-y}px) scale(.2)`;
+    b.dataset.from=from;
+    b.animate([{transform:from,opacity:0},{transform:`translate(${(px-x)*.4}px,${(cy-y)*.1}px) scale(.75)`,opacity:.8,offset:.5},{transform:'none',opacity:1}],{duration:360,delay:i*45,easing:EASE,fill:'backwards'});
+    b.onclick=()=>{
+      sub.buttons.forEach(o=>o.classList.toggle('on',o===b));beep(990);
+      if(item==='閉じる')return dismiss();
       if(item.startsWith('効果音'))sound=!sound;
-      $('info').textContent=item.startsWith('効果音')?'効果音: '+(sound?'オン':'オフ'):item+' を選びました';
-    });
+      show(item,item.startsWith('効果音')?'効果音は'+(sound?'オン':'オフ')+'です':item+'を選びました');
+    };
+    sub.buttons.push(b);
   });
 }
-let falling;
-// 全部のウィンドウを下に落としてから閉じる
+// 子項目を親へ吸い込んで閉じる
+function fold(reset=true){
+  if(!sub)return;
+  const s=sub;sub=null;s.root.classList.add('gone');
+  for(const b of s.buttons)b.animate([{transform:'none',opacity:1},{transform:b.dataset.from,opacity:0}],{duration:240,easing:EASE,fill:'forwards'});
+  setTimeout(()=>s.root.remove(),250);
+  if(reset&&wheel){wheel.sel=-1;wheel.items.forEach(b=>b.classList.remove('on'));show('メニュー','項目をつまんで選んでください',-wheel.dir)}
+}
+function dismiss(){
+  if(!wheel||wheel.out)return;
+  fold(false);wheel.out=true;$('menu').classList.add('out');
+  clearTimeout(falling);falling=setTimeout(closeMenu,280);
+}
 function dropMenu(){
   $('menu').classList.add('fall');beep(440);
   clearTimeout(falling);falling=setTimeout(closeMenu,350);
 }
-function closeMenu(){clearTimeout(falling);$('menu').classList.remove('fall');$('menu').style.display='none';$('menu').innerHTML='';$('info').textContent=''}
-
+function closeMenu(){
+  clearTimeout(falling);cancelAnimationFrame(raf);wheel=sub=null;
+  const m=$('menu');m.classList.remove('fall','out');m.style.display='none';m.innerHTML='';$('info').textContent='';
+}
 const gesture=createGesture();let hover=null,aim=null;
 const isOpen=()=>$('menu').style.display==='flex';
-// 横スライドの対象になる項目を覚える
+// 横スライドの対象になるカテゴリーを覚える
 function pointAt(x,y){
   const el=document.elementFromPoint(x,y)?.closest('#menu button')||null;
-  if(el&&el.parentNode===$('menu').firstChild)aim=el;
+  if(el?.classList.contains('cat'))aim=el;
   return el;
 }
 function onSwipe(s){
-  const m=$('menu');
   if(!isOpen()){
     const right=s.from.x>=innerWidth/2;
     if(s.dir==='down'||s.dir===(right?'left':'right')){side=right?'left':'right';openMenu(s.from.x,s.from.y-60)}
   }
-  else if(s.dir==='down')return;
+  else if(s.dir==='down'||!wheel)return;
   else if(s.dir==='diag')dropMenu();
-  else if(s.dir===(side==='left'?'left':'right')){
-    // 開始した高さにいちばん近い項目の詳細を出す
-    const list=[...m.firstChild.children];
-    const near=aim&&aim.isConnected?aim:list.sort((a,b)=>Math.abs(a.getBoundingClientRect().y+27-s.from.y)-Math.abs(b.getBoundingClientRect().y+27-s.from.y))[0];
-    near.click();
-  }else if(m.children.length>1){m.lastChild.remove();$('info').textContent=''}
-  else closeMenu();
+  else if(s.dir===(side==='left'?'left':'right'))(aim?.isConnected?aim:wheel.items[Math.round(wheel.target)]).click();
+  else if(sub)fold();
+  else dismiss();
 }
 function setHover(el){
   if(hover===el)return;
