@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>エアメニュー</title>
+<meta name="claude:search" content="カメラに映る手でファンタジーRPG風のホログラムメニューを操作するページ。手の骨格を緑の線と赤い点で表示し、認識できない環境では動きを緑の点で示します。">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#101630;color:#eafcff;font-family:"Hiragino Sans","Yu Gothic",sans-serif}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+#menu{position:fixed;display:none;gap:10px;flex-direction:row-reverse;align-items:flex-start}
+.col{display:flex;flex-direction:column;gap:8px;width:min(160px,42vw)}
+button{font-family:inherit;font-size:15px;font-weight:600;color:inherit;text-align:left;padding:13px 16px;border:1px solid #7ef2e088;background:#141c46cc;backdrop-filter:blur(6px);clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px);cursor:pointer;touch-action:manipulation;-webkit-user-select:none;user-select:none;animation:in .2s both}
+button.hover{background:#35508fdd}
+button.on{background:#7ef2e0;color:#101630}
+@keyframes in{from{opacity:0;transform:translateX(var(--from,60px))}}
+#cursor{position:fixed;width:22px;height:22px;margin:-13px;border:2px solid #7ef2e0;border-radius:50%;pointer-events:none;display:none}
+#cursor.pinch{background:#ff6fb5;border-color:#fff}
+#msg,#info{position:fixed;left:12px;right:12px;text-align:center;text-shadow:0 1px 4px #000;pointer-events:none}
+#msg{top:calc(14px + env(safe-area-inset-top,0px))}#info{bottom:calc(20px + env(safe-area-inset-bottom,0px));font-size:18px}
+#start{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center}
+#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#menu button{display:flex;align-items:center;gap:10px;min-height:54px;padding:8px 10px;color:#2a2350;border:0;border-left:5px solid #8b6cf0;border-radius:4px 27px 27px 4px;clip-path:none;box-shadow:0 0 14px #8b6cf099;background:linear-gradient(90deg,#d9ccff var(--p,0%),#f7f4ffe8 var(--p,0%))}
+#menu button.hover{transform:translateX(-6px)}
+#menu button.on{background:#ffd766;border-left-color:#2a2350}
+#menu svg{flex:none;width:30px;height:30px;padding:5px;box-sizing:border-box;fill:none;stroke:#fff;stroke-width:2;stroke-linejoin:round;background:#5a45b8;border-radius:10px 2px}
+#swap{position:fixed;left:12px;bottom:calc(60px + env(safe-area-inset-bottom,0px))}
+[hidden]{display:none!important}
+</style></head><body>
+<video id="video" playsinline muted></video>
+<canvas id="fx"></canvas><div id="menu"></div><button id="swap" hidden>左右が逆なら押す</button><div id="cursor"></div>
+<div id="msg">ボタンを押してカメラを許可してください</div><div id="info"></div>
+<button id="start">カメラを起動</button>
+<script>
+/*LOGIC*/
+const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+// 直近0.6秒の移動から、下・左・右のスワイプを判定する
+function createSwiper(){
+  let hist=[],cool=0;
+  return {
+    reset(){hist=[]},
+    push(x,y,t,W,H){
+      hist=hist.filter(q=>t-q.t<600);
+      if(t<cool){hist=[];return null}
+      for(const q of hist){
+        const dx=x-q.x,dy=y-q.y;
+        const dir=dy>H*0.13&&dy>Math.abs(dx)*1.4?'down':
+          Math.abs(dx)>W*0.2&&Math.abs(dx)>Math.abs(dy)*1.4?(dx<0?'left':'right'):null;
+        if(dir){cool=t+1100;hist=[];return {dir,from:q}}
+      }
+      hist.push({x,y,t});return null;
+    }
+  };
+}
+function createGesture(){
+  const sw=createSwiper();let count=0,on=false,still=null,armed=0,cur=null;
+  return {
+    reset(){sw.reset();count=0;on=false;still=null;armed=0;cur=null},
+    update(p,t,h,w,open){
+      const size=d(p[0],p[9])||1;
+      const up=i=>d(p[i],p[0])>d(p[i-2],p[0])*1.1;
+      const ratio=d(p[4],p[8])/size;
+      const near=ratio<(on?0.5:0.25);
+      count=near?count+1:0;
+      const was=on;on=count>=2; // 2コマ続いたら「つまみ」
+      // 開いた手のひらを0.5秒止めると「準備OK」
+      if(!near&&[8,12,16,20].every(up)){
+        if(!still||d(p[9],still)>size*0.25)still={x:p[9].x,y:p[9].y,t};
+        else if(t-still.t>=500)armed=t+2500;
+      }else still=null;
+      let swipe=null;
+      if(!near&&up(8)&&up(12))swipe=sw.push(p[9].x,p[9].y,t,w,h);else sw.reset();
+      if(swipe&&swipe.dir==='down'&&!open&&t>armed)swipe=null;
+      const raw={x:(p[4].x+p[8].x)/2,y:(p[4].y+p[8].y)/2};
+      cur=cur?{x:cur.x+(raw.x-cur.x)*0.5,y:cur.y+(raw.y-cur.y)*0.5}:raw; // ぶれを抑える
+      return {swipe,click:on&&!was,pinched:on,ready:t<=armed,cursor:cur};
+    }
+  };
+}
+// 映像座標(0〜1)を、左右反転+coverで表示された画面座標に変換
+function toScreen(pt,vw,vh,W,H){
+  const s=Math.max(W/vw,H/vh);
+  return {x:W-(pt.x*vw*s+(W-vw*s)/2), y:pt.y*vh*s+(H-vh*s)/2};
+}
+/*END*/
+
+// メニューの中身(ここを書き換えれば自分用にできる)
+const MENU={
+  'ステータス':['名前: プレイヤー','レベル: 1'],
+  'メッセージ':['受信箱','送信'],
+  'マップ':['現在地','目的地'],
+  '持ち物':['回復薬','地図'],
+  '設定':['効果音 切替','閉じる']
+};
+const $=id=>document.getElementById(id);
+const ICON={'ステータス':'M12 4a4 4 0 110 8 4 4 0 010-8M4 21c1-9 15-9 16 0','メッセージ':'M3 6h18v12H3zl9 7 9-7','マップ':'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15','持ち物':'M5 8h14l1 13H4zM9 8V5h6v3','設定':'M4 7h16M4 17h16M9 4v6M15 14v6'};
+const icon=n=>'<svg viewBox="0 0 24 24"><path d="'+(ICON[n]||'M12 3l9 9-9 9-9-9z')+'"/></svg>';
+// 手の骨格(緑の線と赤い点)
+const BONES=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[0,17]];
+function canvas(){
+  const c=$('fx'),g=c.getContext('2d');c.width=innerWidth;c.height=innerHeight;return g;
+}
+function drawHand(p){
+  const g=canvas();if(!p)return;
+  g.strokeStyle='#2dff6a';g.lineWidth=4;
+  for(const f of BONES){g.beginPath();f.forEach((i,k)=>g[k?'lineTo':'moveTo'](p[i].x,p[i].y));g.stroke()}
+  g.fillStyle='#ff2d4a';
+  for(const q of p){g.beginPath();g.arc(q.x,q.y,5,0,7);g.fill()}
+}
+let sound=true,audio;
+function beep(f){
+  if(!sound||!audio)return;
+  const o=audio.createOscillator(),g=audio.createGain();
+  o.frequency.value=f;g.gain.setValueAtTime(.08,audio.currentTime);
+  g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.15);
+  o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.15);
+}
+function column(names,onPick){
+  const c=document.createElement('div');c.className='col';
+  names.forEach((n,i)=>{
+    const b=document.createElement('button');
+    b.innerHTML=icon(n);b.append(n);b.style.animationDelay=i*50+'ms';
+    b.onclick=()=>{[...c.children].forEach(x=>x.classList.toggle('on',x===b));beep(880);onPick(n)};
+    c.append(b);
+  });
+  $('menu').append(c);
+}
+// はみ出さない位置に収める(左に子メニューが開く分も確保)
+let side='right';
+function place(y){
+  const m=$('menu'),r=side==='right';
+  m.style.right=r?'8px':'';m.style.left=r?'':'8px';
+  m.style.flexDirection=r?'row-reverse':'row';
+  m.style.setProperty('--from',r?'60px':'-60px');
+  m.style.top=Math.max(110,Math.min(y,innerHeight-360))+'px';
+}
+function openMenu(x,y){
+  closeMenu();aim=null;place(y);$('menu').style.display='flex';beep(660);
+  column(Object.keys(MENU),name=>{
+    const m=$('menu');while(m.children.length>1)m.lastChild.remove();
+    $('info').textContent=name;
+    column(MENU[name],item=>{
+      if(item==='閉じる')return closeMenu();
+      if(item.startsWith('効果音'))sound=!sound;
+      $('info').textContent=item.startsWith('効果音')?'効果音: '+(sound?'オン':'オフ'):item+' を選びました';
+    });
+  });
+}
+function closeMenu(){$('menu').style.display='none';$('menu').innerHTML='';$('info').textContent=''}
+
+const gesture=createGesture();let hover=null,aim=null;
+const isOpen=()=>$('menu').style.display==='flex';
+// 横スライドの対象になる項目を覚える
+function pointAt(x,y){
+  const el=document.elementFromPoint(x,y)?.closest('#menu button')||null;
+  if(el&&el.parentNode===$('menu').firstChild)aim=el;
+  return el;
+}
+function onSwipe(s){
+  const m=$('menu');
+  if(s.dir==='down'){if(!isOpen())openMenu(s.from.x,s.from.y-60)}
+  else if(!isOpen())return;
+  else if(s.dir===(side==='right'?'left':'right')){
+    // 開始した高さにいちばん近い項目の詳細を出す
+    const list=[...m.firstChild.children];
+    const near=aim&&aim.isConnected?aim:list.sort((a,b)=>Math.abs(a.getBoundingClientRect().y+27-s.from.y)-Math.abs(b.getBoundingClientRect().y+27-s.from.y))[0];
+    near.click();
+  }else if(m.children.length>1){m.lastChild.remove();$('info').textContent=''}
+  else closeMenu();
+}
+function setHover(el){
+  if(hover===el)return;
+  hover?.classList.remove('hover');hover=el;hover?.classList.add('hover');
+}
+let lost=null;
+function onHand(points,t,hand='right'){
+  const cur=$('cursor');drawHand(points);
+  if(!points){
+    cur.style.display='none';setHover(null);
+    lost??=t;if(t-lost>250)gesture.reset(); // 一瞬の見失いは無視
+    return;
+  }
+  lost=null;
+  const r=gesture.update(points,t,innerHeight,innerWidth,isOpen());
+  cur.style.display='block';cur.style.left=r.cursor.x+'px';cur.style.top=r.cursor.y+'px';
+  cur.classList.toggle('pinch',r.pinched);
+  cur.style.boxShadow=r.ready&&!isOpen()?'0 0 0 10px #2dff6a88':'none';
+  if(!isOpen())$('info').textContent=r.ready?'準備OK:振り下ろしてください':'手のひらをかざして止めてください';
+  setHover(isOpen()?pointAt(r.cursor.x,r.cursor.y):null);
+  if(r.swipe){if(r.swipe.dir==='down'&&!isOpen())side=hand;onSwipe(r.swipe)}
+  if(r.click&&hover)hover.click();
+}
+let swapped=false,seen=0;
+$('swap').onclick=()=>{swapped=!swapped;closeMenu()};
+const within=p=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error('timeout')),30000))]);
+$('start').onclick=async()=>{
+  const msg=$('msg'),video=$('video');$('start').hidden=true;
+  try{
+    audio=new (window.AudioContext||window.webkitAudioContext)();
+    if(!navigator.mediaDevices?.getUserMedia)throw new Error('この開き方ではカメラを使えません。https で始まるURLをSafariで開いてください');
+    audio.resume();
+    msg.textContent='カメラを起動中…';
+    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280}},audio:false});
+    await video.play();
+    msg.textContent='手の認識を読み込み中…(初回は少し時間がかかります)';
+    try{
+    $('swap').hidden=false;
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const {FilesetResolver,HandLandmarker}=await import(base+'/vision_bundle.mjs');
+    const files=await FilesetResolver.forVisionTasks(base+'/wasm');
+    const make=delegate=>within(HandLandmarker.createFromOptions(files,{
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate},
+      runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:0.7,minHandPresenceConfidence:0.7,minTrackingConfidence:0.6}));
+    const model=await make('GPU').catch(()=>make('CPU'));
+    msg.textContent='手のひらをかざして止める → 振り下ろすと開く / 内側へスライドで詳細';
+    let last=-1;
+    (function loop(){
+      if(video.currentTime!==last){
+        last=video.currentTime;
+        const t=performance.now();
+        const res=model.detectForVideo(video,t);
+        const info=(res.handedness||res.handednesses)?.[0]?.[0];
+        let p=info&&info.score>=0.8?res.landmarks[0].map(q=>toScreen(q,video.videoWidth,video.videoHeight,innerWidth,innerHeight)):null;
+        if(p&&d(p[0],p[9])<innerHeight*0.06)p=null; // 遠くの小さな手は無視
+        seen=p?seen+1:0;
+        // 内側カメラの反転していない映像では、判定名が左右逆になる
+        onHand(seen>=4?p:null,t,(info?.categoryName==='Left')!==swapped?'right':'left');
+      }
+      requestAnimationFrame(loop);
+    })();
+    }catch(err){throw new Error('手の認識を読み込めません。GitHub Pagesに置いて、Safariで開いてください')}
+  }catch(e){
+    video.srcObject?.getTracks().forEach(x=>x.stop());
+    msg.textContent='起動できませんでした: '+(e.name==='NotAllowedError'?'カメラが許可されていません。Safariのアドレス欄のメニュー→Webサイトの設定→カメラ→「許可」にして、再読み込みしてください':e.message);
+    $('start').hidden=false;
+  }
+};
+// カメラなしの確認用: Mキーで開閉
+addEventListener('keydown',e=>{if(e.key==='m')$('menu').style.display==='flex'?closeMenu():openMenu(innerWidth*.7,80)});
+</script></body></html>
