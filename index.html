@@ -38,11 +38,11 @@ function createSwiper(){
   return {
     reset(){hist=[]},
     push(x,y,t,W,H){
-      hist=hist.filter(q=>t-q.t<600);
+      hist=hist.filter(q=>t-q.t<800);
       if(t<cool){hist=[];return null}
       for(const q of hist){
         const dx=x-q.x,dy=y-q.y;
-        const dir=dy>H*0.13&&dy>Math.abs(dx)*1.4?'down':
+        const dir=dy>H*0.09&&dy>Math.abs(dx)*1.1?'down':
           Math.abs(dx)>W*0.2&&Math.abs(dx)>Math.abs(dy)*1.4?(dx<0?'left':'right'):null;
         if(dir){cool=t+1100;hist=[];return {dir,from:q}}
       }
@@ -51,27 +51,29 @@ function createSwiper(){
   };
 }
 function createGesture(){
-  const sw=createSwiper();let count=0,on=false,still=null,armed=0,cur=null;
+  const sw=createSwiper();let count=0,on=false,still=null,armed=0,cur=null,bad=0;
   return {
     reset(){sw.reset();count=0;on=false;still=null;armed=0;cur=null},
     update(p,t,h,w,open){
       const size=d(p[0],p[9])||1;
       const up=i=>d(p[i],p[0])>d(p[i-2],p[0])*1.1;
       const ratio=d(p[4],p[8])/size;
-      const near=ratio<(on?0.5:0.25);
+      const near=ratio<(on?0.55:0.35);
       count=near?count+1:0;
       const was=on;on=count>=2; // 2コマ続いたら「つまみ」
-      // 開いた手のひらを0.5秒止めると「準備OK」
-      if(!near&&[8,12,16,20].every(up)){
-        if(!still||d(p[9],still)>size*0.25)still={x:p[9].x,y:p[9].y,t};
-        else if(t-still.t>=500)armed=t+2500;
-      }else still=null;
+      // 人差し指と中指をそろえて立て、薬指と小指を曲げた形が2コマ続いたら準備OK
+      const two=up(8)&&up(12)&&!up(16)&&!up(20)&&d(p[8],p[12])<size*0.6;
+      still=two?(still||0)+1:0;
+      if(!near&&still>=2)armed=t+700; // 振っている間に指がぼやけても受け付ける
       let swipe=null;
-      if(!near&&up(8)&&up(12))swipe=sw.push(p[9].x,p[9].y,t,w,h);else sw.reset();
+      // 閉じている時は準備OK後なら指の形を問わない。開いている時は2コマまで形の乱れを許す
+      const pose=!near&&(open?up(8)&&up(12):t<=armed);
+      bad=pose?0:bad+1;
+      if(pose)swipe=sw.push(p[9].x,p[9].y,t,w,h);else if(bad>2)sw.reset();
       if(swipe&&swipe.dir==='down'&&!open&&t>armed)swipe=null;
       const raw={x:(p[4].x+p[8].x)/2,y:(p[4].y+p[8].y)/2};
       cur=cur?{x:cur.x+(raw.x-cur.x)*0.5,y:cur.y+(raw.y-cur.y)*0.5}:raw; // ぶれを抑える
-      return {swipe,click:on&&!was,pinched:on,ready:t<=armed,cursor:cur};
+      return {swipe,click:on&&!was,pinched:on,aiming:ratio<0.65,ready:t<=armed,cursor:cur};
     }
   };
 }
@@ -92,7 +94,9 @@ const MENU={
 };
 const $=id=>document.getElementById(id);
 const ICON={'ステータス':'M12 4a4 4 0 110 8 4 4 0 010-8M4 21c1-9 15-9 16 0','メッセージ':'M3 6h18v12H3zl9 7 9-7','マップ':'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15','持ち物':'M5 8h14l1 13H4zM9 8V5h6v3','設定':'M4 7h16M4 17h16M9 4v6M15 14v6'};
-const icon=n=>'<svg viewBox="0 0 24 24"><path d="'+(ICON[n]||'M12 3l9 9-9 9-9-9z')+'"/></svg>';
+// 自分のアイコン画像を使う場合は '' の中にファイル名を書く(index.html と同じ場所に置く)
+const MY_ICONS={'ステータス':'','メッセージ':'','マップ':'','持ち物':'','設定':''};
+const icon=n=>MY_ICONS[n]?'<img src="'+MY_ICONS[n]+'" alt="" width="30" height="30">':'<svg viewBox="0 0 24 24"><path d="'+(ICON[n]||'M12 3l9 9-9 9-9-9z')+'"/></svg>';
 // 手の骨格(緑の線と赤い点)
 const BONES=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[0,17]];
 function canvas(){
@@ -133,7 +137,7 @@ function place(y){
   m.style.top=Math.max(110,Math.min(y,innerHeight-360))+'px';
 }
 function openMenu(x,y){
-  closeMenu();aim=null;place(y);$('menu').style.display='flex';beep(660);
+  closeMenu();aim=null;place(y);$('menu').style.display='flex';beep(1320);setTimeout(()=>beep(1760),90); // 鈴のような音
   column(Object.keys(MENU),name=>{
     const m=$('menu');while(m.children.length>1)m.lastChild.remove();
     $('info').textContent=name;
@@ -175,7 +179,7 @@ function onHand(points,t,hand='right'){
   const cur=$('cursor');drawHand(points);
   if(!points){
     cur.style.display='none';setHover(null);
-    lost??=t;if(t-lost>250)gesture.reset(); // 一瞬の見失いは無視
+    lost??=t;if(t-lost>600)gesture.reset(); // 一瞬の見失いは無視
     return;
   }
   lost=null;
@@ -183,12 +187,14 @@ function onHand(points,t,hand='right'){
   cur.style.display='block';cur.style.left=r.cursor.x+'px';cur.style.top=r.cursor.y+'px';
   cur.classList.toggle('pinch',r.pinched);
   cur.style.boxShadow=r.ready&&!isOpen()?'0 0 0 10px #2dff6a88':'none';
-  if(!isOpen())$('info').textContent=r.ready?'準備OK:振り下ろしてください':'手のひらをかざして止めてください';
-  setHover(isOpen()?pointAt(r.cursor.x,r.cursor.y):null);
+  if(!isOpen())$('info').textContent=r.ready?'準備OK:振り下ろしてください':'人差し指と中指をそろえて立ててください';
+  const box=hover?.isConnected?hover.getBoundingClientRect():null;
+  const far=!box||Math.hypot(r.cursor.x-(box.x+box.width/2),r.cursor.y-(box.y+box.height/2))>box.width*0.7;
+  if(!isOpen())setHover(null);else if(!r.aiming||far)setHover(pointAt(r.cursor.x,r.cursor.y));
   if(r.swipe){if(r.swipe.dir==='down'&&!isOpen())side=hand;onSwipe(r.swipe)}
   if(r.click&&hover)hover.click();
 }
-let swapped=false,seen=0;
+let swapped=false,seen=0,seenAt=0;
 $('swap').onclick=()=>{swapped=!swapped;closeMenu()};
 const within=p=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error('timeout')),30000))]);
 $('start').onclick=async()=>{
@@ -208,9 +214,9 @@ $('start').onclick=async()=>{
     const files=await FilesetResolver.forVisionTasks(base+'/wasm');
     const make=delegate=>within(HandLandmarker.createFromOptions(files,{
       baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate},
-      runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:0.7,minHandPresenceConfidence:0.7,minTrackingConfidence:0.6}));
+      runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:0.5,minHandPresenceConfidence:0.5,minTrackingConfidence:0.5}));
     const model=await make('GPU').catch(()=>make('CPU'));
-    msg.textContent='手のひらをかざして止める → 振り下ろすと開く / 内側へスライドで詳細';
+    msg.textContent='2本指をそろえて振り下ろすと開く / つまむと決定 / 内側へスライドで詳細';
     let last=-1;
     (function loop(){
       if(video.currentTime!==last){
@@ -218,11 +224,11 @@ $('start').onclick=async()=>{
         const t=performance.now();
         const res=model.detectForVideo(video,t);
         const info=(res.handedness||res.handednesses)?.[0]?.[0];
-        let p=info&&info.score>=0.8?res.landmarks[0].map(q=>toScreen(q,video.videoWidth,video.videoHeight,innerWidth,innerHeight)):null;
+        let p=info&&info.score>=0.6?res.landmarks[0].map(q=>toScreen(q,video.videoWidth,video.videoHeight,innerWidth,innerHeight)):null;
         if(p&&d(p[0],p[9])<innerHeight*0.06)p=null; // 遠くの小さな手は無視
-        seen=p?seen+1:0;
+        if(p){if(t-seenAt>500)seen=0;seen++;seenAt=t} // 一瞬の見失いでは数え直さない
         // 内側カメラの反転していない映像では、判定名が左右逆になる
-        onHand(seen>=4?p:null,t,(info?.categoryName==='Left')!==swapped?'right':'left');
+        onHand(p&&seen>=3?p:null,t,(info?.categoryName==='Left')!==swapped?'right':'left');
       }
       requestAnimationFrame(loop);
     })();
