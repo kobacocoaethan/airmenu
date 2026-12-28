@@ -24,9 +24,24 @@ button.on{background:#7ef2e0;color:#101630}
 #menu svg{flex:none;width:30px;height:30px;padding:5px;box-sizing:border-box;fill:none;stroke:#fff;stroke-width:2;stroke-linejoin:round;background:#5a45b8;border-radius:10px 2px}
 #swap{position:fixed;left:12px;bottom:calc(60px + env(safe-area-inset-bottom,0px))}
 [hidden]{display:none!important}
+/* 静かなモノトーン */
+body{background:#d9dadc;font-weight:300}
+video.rear{transform:none}
+button{font-size:13px;font-weight:400;letter-spacing:.06em;color:#333639;background:#e6e7e9b8;border:1px solid #ffffff99;border-radius:0;clip-path:none;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#menu{gap:16px}
+.col{gap:14px}
+#menu button{gap:12px;min-height:48px;padding:12px 14px;border:0;border-bottom:1px solid #6b6e72;border-left:2px solid transparent;border-radius:0;box-shadow:none;background:#e6e7e9b8;color:#333639}
+#menu button.hover{transform:none;border-left-color:#f29a1f;background:#f4f5f6d9}
+#menu button.on{background:#f29a1f;border-color:#f29a1f;color:#fff}
+#menu svg{width:17px;height:17px;padding:0;background:none;border-radius:0;stroke:currentColor;stroke-width:1.4;stroke-linejoin:miter}
+#cursor{border:1px solid #fff}
+#cursor.pinch{background:#f29a1f;border-color:#f29a1f}
+#msg,#info{font-size:12px;letter-spacing:.06em;color:#fff}
+#swap{left:16px;bottom:calc(56px + env(safe-area-inset-bottom,0px));padding:10px 14px}
+#start{padding:14px 28px}
 </style></head><body>
 <video id="video" playsinline muted></video>
-<canvas id="fx"></canvas><div id="menu"></div><button id="swap" hidden>左右が逆なら押す</button><div id="cursor"></div>
+<canvas id="fx"></canvas><div id="menu"></div><button id="swap" hidden>外カメラに切替</button><div id="cursor"></div>
 <div id="msg">ボタンを押してカメラを許可してください</div><div id="info"></div>
 <button id="start">カメラを起動</button>
 <script>
@@ -78,9 +93,10 @@ function createGesture(){
   };
 }
 // 映像座標(0〜1)を、左右反転+coverで表示された画面座標に変換
-function toScreen(pt,vw,vh,W,H){
+function toScreen(pt,vw,vh,W,H,mirror=true){
   const s=Math.max(W/vw,H/vh);
-  return {x:W-(pt.x*vw*s+(W-vw*s)/2), y:pt.y*vh*s+(H-vh*s)/2};
+  const x=pt.x*vw*s+(W-vw*s)/2;
+  return {x:mirror?W-x:x, y:pt.y*vh*s+(H-vh*s)/2};
 }
 /*END*/
 
@@ -131,9 +147,9 @@ function column(names,onPick){
 let side='right';
 function place(y){
   const m=$('menu'),r=side==='right';
-  m.style.right=r?'8px':'';m.style.left=r?'':'8px';
+  m.style.right=r?'16px':'';m.style.left=r?'':'16px';
   m.style.flexDirection=r?'row-reverse':'row';
-  m.style.setProperty('--from',r?'60px':'-60px');
+  m.style.setProperty('--from',r?'-60px':'60px'); // 手の側から滑り出る
   m.style.top=Math.max(110,Math.min(y,innerHeight-360))+'px';
 }
 function openMenu(x,y){
@@ -160,9 +176,12 @@ function pointAt(x,y){
 }
 function onSwipe(s){
   const m=$('menu');
-  if(s.dir==='down'){if(!isOpen())openMenu(s.from.x,s.from.y-60)}
-  else if(!isOpen())return;
-  else if(s.dir===(side==='right'?'left':'right')){
+  if(!isOpen()){
+    const right=s.from.x>=innerWidth/2;
+    if(s.dir==='down'||s.dir===(right?'left':'right')){side=right?'left':'right';openMenu(s.from.x,s.from.y-60)}
+  }
+  else if(s.dir==='down')return;
+  else if(s.dir===(side==='left'?'left':'right')){
     // 開始した高さにいちばん近い項目の詳細を出す
     const list=[...m.firstChild.children];
     const near=aim&&aim.isConnected?aim:list.sort((a,b)=>Math.abs(a.getBoundingClientRect().y+27-s.from.y)-Math.abs(b.getBoundingClientRect().y+27-s.from.y))[0];
@@ -175,7 +194,7 @@ function setHover(el){
   hover?.classList.remove('hover');hover=el;hover?.classList.add('hover');
 }
 let lost=null;
-function onHand(points,t,hand='right'){
+function onHand(points,t){
   const cur=$('cursor');drawHand(points);
   if(!points){
     cur.style.display='none';setHover(null);
@@ -191,11 +210,24 @@ function onHand(points,t,hand='right'){
   const box=hover?.isConnected?hover.getBoundingClientRect():null;
   const far=!box||Math.hypot(r.cursor.x-(box.x+box.width/2),r.cursor.y-(box.y+box.height/2))>box.width*0.7;
   if(!isOpen())setHover(null);else if(!r.aiming||far)setHover(pointAt(r.cursor.x,r.cursor.y));
-  if(r.swipe){if(r.swipe.dir==='down'&&!isOpen())side=hand;onSwipe(r.swipe)}
+  if(r.swipe)onSwipe(r.swipe);
   if(r.click&&hover)hover.click();
 }
-let swapped=false,seen=0,seenAt=0;
-$('swap').onclick=()=>{swapped=!swapped;closeMenu()};
+let facing='user',seen=0,seenAt=0;
+const stream=f=>navigator.mediaDevices.getUserMedia({video:{facingMode:f,width:{ideal:1280}},audio:false});
+async function useCamera(f){
+  const v=$('video');v.srcObject?.getTracks().forEach(x=>x.stop());
+  v.srcObject=await stream(f);await v.play();
+  facing=f;v.classList.toggle('rear',f==='environment');
+  $('swap').textContent=f==='user'?'外カメラに切替':'内カメラに切替';
+  closeMenu();gesture.reset();seen=0;
+}
+$('swap').onclick=async()=>{
+  const old=facing;$('swap').disabled=true;
+  try{await useCamera(old==='user'?'environment':'user')}
+  catch(e){await useCamera(old).catch(()=>{});$('msg').textContent='カメラを切り替えられませんでした'}
+  $('swap').disabled=false;
+};
 const within=p=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error('timeout')),30000))]);
 $('start').onclick=async()=>{
   const msg=$('msg'),video=$('video');$('start').hidden=true;
@@ -204,8 +236,7 @@ $('start').onclick=async()=>{
     if(!navigator.mediaDevices?.getUserMedia)throw new Error('この開き方ではカメラを使えません。https で始まるURLをSafariで開いてください');
     audio.resume();
     msg.textContent='カメラを起動中…';
-    video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280}},audio:false});
-    await video.play();
+    await useCamera('user');
     msg.textContent='手の認識を読み込み中…(初回は少し時間がかかります)';
     try{
     $('swap').hidden=false;
@@ -216,7 +247,7 @@ $('start').onclick=async()=>{
       baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate},
       runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:0.5,minHandPresenceConfidence:0.5,minTrackingConfidence:0.5}));
     const model=await make('GPU').catch(()=>make('CPU'));
-    msg.textContent='2本指をそろえて振り下ろすと開く / つまむと決定 / 内側へスライドで詳細';
+    msg.textContent='2本指で内側へスライド(または振り下ろし)すると、反対側に開く / つまむと決定 / 内側へスライドで詳細';
     let last=-1;
     (function loop(){
       if(video.currentTime!==last){
@@ -224,11 +255,10 @@ $('start').onclick=async()=>{
         const t=performance.now();
         const res=model.detectForVideo(video,t);
         const info=(res.handedness||res.handednesses)?.[0]?.[0];
-        let p=info&&info.score>=0.6?res.landmarks[0].map(q=>toScreen(q,video.videoWidth,video.videoHeight,innerWidth,innerHeight)):null;
+        let p=info&&info.score>=0.6?res.landmarks[0].map(q=>toScreen(q,video.videoWidth,video.videoHeight,innerWidth,innerHeight,facing==='user')):null;
         if(p&&d(p[0],p[9])<innerHeight*0.06)p=null; // 遠くの小さな手は無視
         if(p){if(t-seenAt>500)seen=0;seen++;seenAt=t} // 一瞬の見失いでは数え直さない
-        // 内側カメラの反転していない映像では、判定名が左右逆になる
-        onHand(p&&seen>=3?p:null,t,(info?.categoryName==='Left')!==swapped?'right':'left');
+        onHand(p&&seen>=3?p:null,t);
       }
       requestAnimationFrame(loop);
     })();
