@@ -64,11 +64,37 @@ button{font-size:13px;font-weight:400;letter-spacing:.06em;color:#333639;backgro
 @font-face{font-family:"SAO UI";font-weight:100 500;font-display:swap;src:url("assets/fonts/SAOUI-Regular.otf") format("opentype")}
 @font-face{font-family:"SAO UI";font-weight:600 900;font-display:swap;src:url("assets/fonts/SAOUI-Bold.otf") format("opentype")}
 body,button,.page{font-family:"SAO UI","Hiragino Sans","Yu Gothic",sans-serif}
+#menu{display:none;inset:0;pointer-events:none}
+#menu .hub{position:absolute;left:0;top:0;width:0;height:0}
+#menu .hub *{box-sizing:border-box}
+#menu .dot,#menu .ring,#menu .ripple{position:absolute;border-radius:50%;translate:-50% -50%}
+#menu .dot{width:12px;height:12px;background:#fff;box-shadow:0 0 12px 3px #f29a1f99}
+#menu .ring{width:168px;height:168px;border:1px solid #ffffffaa;background:#e8e9eb26;backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);box-shadow:0 10px 30px #0003,inset 0 0 0 26px #ffffff12}
+#menu .ripple{width:60px;height:60px;border:1px solid #f29a1f}
+#menu .sub{position:absolute}
+#menu .sub svg{position:absolute;overflow:visible;width:1px;height:1px;padding:0;fill:none;stroke:#fff;stroke-width:1;stroke-dasharray:1}
+#menu .gone svg{opacity:0;transition:opacity .2s}
+#menu button.cat,#menu button.leaf{position:absolute;translate:-50% -50%;width:58px;height:58px;min-height:0;padding:0;border-radius:50%;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;animation:none}
+#menu button.leaf{width:66px;height:66px;font-size:10px}
+#menu .cat span{font-size:8px;letter-spacing:.02em;transform:none}
+#menu button.hover{border:2px solid #f29a1f}
+#menu button.on{box-shadow:0 0 14px #f29a1f99}
+#menu .detail{position:absolute;left:-110px;top:128px;width:220px;height:64px;border:1px solid #ffffffb0;background:#eceded99;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);overflow:hidden}
+#menu .page{inset:11px 14px}
+#menu .page p{margin:5px 0 0;font-size:11px}
+#menu .detail,#menu .ring{transition:opacity .25s,scale .28s}
+#menu.out .detail,#menu.out .ring{opacity:0;scale:.05}
+#lock{position:fixed;right:16px;bottom:calc(56px + env(safe-area-inset-bottom,0px));padding:10px 14px}
+#menu.locked .hub,#menu.locked .sub{transform-style:preserve-3d}
+#menu.locked .ring{translate:-50% -50% -36px}
+#menu.locked .dot{translate:-50% -50% -18px}
+#menu.locked button.cat,#menu.locked button.leaf{translate:-50% -50% 14px}
+#menu.locked .detail{translate:0 0 24px}
 </style></head><body>
 <video id="video" playsinline muted></video>
-<canvas id="fx"></canvas><div id="menu"></div><button id="swap" hidden>外カメラに切替</button><div id="cursor"></div>
-<div id="msg">ボタンを押してカメラを許可してください</div><div id="info"></div>
-<button id="start">カメラを起動</button>
+<canvas id="fx"></canvas><div id="menu"></div><button id="lock" hidden>SPACE LOCK: ON</button><button id="swap" hidden>REAR CAMERA</button><div id="cursor"></div>
+<div id="msg">Tap the button and allow the camera</div><div id="info"></div>
+<button id="start">START CAMERA</button>
 <script>
 /*LOGIC*/
 const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -98,35 +124,29 @@ function createSwiper(){
   };
 }
 function createGesture(){
-  const sw=createSwiper();let count=0,on=false,still=null,armed=0,cur=null,bad=0;
+  const sw=createSwiper();let count=0,off=0,on=false,two=0,armed=0,cur=null,palmAt=null,fistAt=null;
   return {
-    reset(){sw.reset();count=0;on=false;still=null;armed=0;cur=null},
-    update(p,t,h,w,open,world,rear){
-      const q=world?.length===21?world:p; // 指の形は3D座標で判定(手の甲側や奥向きでも崩れにくい)
-      const size=d(p[0],p[9])||1;
+    reset(){sw.reset();count=off=two=armed=0;on=false;cur=palmAt=fistAt=null},
+    update(p,t,h,w,open,world){
+      const q=world?.length===21?world:p, scale=d3(q[0],q[9])||1;
       const ext=i=>d3(q[i],q[0])/(d3(q[i-2],q[0])||1);
-      const up=i=>ext(i)>1.1;
-      const palm=d3(q[0],q[9])||1;
-      const ratio=d3(q[4],q[8])/palm;
-      const near=ratio<(on?0.55:0.35);
-      count=near?count+1:0;
-      const was=on;on=count>=2; // 2コマ続いたら「つまみ」
-      // 人差し指と中指をそろえて立て、薬指と小指を曲げた形が2コマ続いたら準備OK
-      // 外カメラでは曲げた指が手の甲に隠れるので、「2本が他の2本より伸びている」で判定
-      const two=rear
-        ?ext(8)>1.05&&ext(12)>1.05&&ext(8)+ext(12)-ext(16)-ext(20)>0.3
-        :up(8)&&up(12)&&!up(16)&&!up(20)&&d3(q[8],q[12])<palm*0.6;
-      still=two?(still||0)+1:0;
-      if(!near&&still>=2)armed=t+700; // 振っている間に指がぼやけても受け付ける
+      const ratio=d3(q[4],q[8])/scale, was=on;
+      // つまむ: 0.35未満が2コマ / 離す: 0.45超が2コマ、または0.6超ですぐ
+      if(!on){count=ratio<0.35?count+1:0;if(count>=2){on=true;off=0}}
+      else{off=ratio>0.45?off+1:0;if(off>=2||ratio>0.6){on=false;count=0}}
+      const all=[8,12,16,20].every(i=>ext(i)>1.1);
+      const palm=all&&!on&&ratio>0.6;
+      palmAt=palm?palmAt??t:null;
+      const fist=!on&&ratio>0.3&&[8,12,16,20].every(i=>ext(i)<0.95);
+      fistAt=fist?fistAt??t:null;
+      two=ext(8)>1.05&&ext(12)>1.05&&ext(8)+ext(12)-ext(16)-ext(20)>0.3?two+1:0;
+      if(!on&&two>=2)armed=t+600;
       let swipe=null;
-      // 閉じている時は準備OK後なら指の形を問わない。開いている時は2コマまで形の乱れを許す
-      const pose=!near&&(open?up(8)&&up(12):t<=armed);
-      bad=pose?0:bad+1;
-      if(pose)swipe=sw.push(p[9].x,p[9].y,t,w,h,open);else if(bad>4)sw.reset();
-      if(swipe&&swipe.dir==='down'&&!open&&t>armed)swipe=null;
+      if(!on&&t<=armed)swipe=sw.push(p[9].x,p[9].y,t,w,h,open);else sw.reset();
       const raw={x:(p[4].x+p[8].x)/2,y:(p[4].y+p[8].y)/2};
-      cur=cur?{x:cur.x+(raw.x-cur.x)*0.5,y:cur.y+(raw.y-cur.y)*0.5}:raw; // ぶれを抑える
-      return {swipe,click:on&&!was,pinched:on,aiming:ratio<0.65,ready:t<=armed,cursor:cur};
+      cur=cur?{x:cur.x+(raw.x-cur.x)*0.55,y:cur.y+(raw.y-cur.y)*0.55}:raw;
+      return {swipe,release:was&&!on,pinched:on,ratio,follow:palm,palm,
+        openPalm:palmAt!==null&&t-palmAt>=350,fist:fistAt!==null&&t-fistAt>=300,cursor:cur};
     }
   };
 }
@@ -139,17 +159,11 @@ function toScreen(pt,vw,vh,W,H,mirror=true){
 /*END*/
 
 // メニューの中身(ここを書き換えれば自分用にできる)
-const MENU={
-  'ステータス':['名前: プレイヤー','レベル: 1'],
-  'メッセージ':['受信箱','送信'],
-  'マップ':['現在地','目的地'],
-  '持ち物':['回復薬','地図'],
-  '設定':['効果音 切替','閉じる']
-};
+const MENU={STATUS:['NAME','LEVEL'],MESSAGES:['INBOX','SEND'],MAP:['PLACE','TARGET'],ITEMS:['POTION','CHART'],SETTINGS:['SOUND','CLOSE']};
 const $=id=>document.getElementById(id);
-const ICON={'ステータス':'M12 4a4 4 0 110 8 4 4 0 010-8M4 21c1-9 15-9 16 0','メッセージ':'M3 6h18v12H3zl9 7 9-7','マップ':'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15','持ち物':'M5 8h14l1 13H4zM9 8V5h6v3','設定':'M4 7h16M4 17h16M9 4v6M15 14v6'};
-// 自分のアイコン画像を使う場合は '' の中にファイル名を書く(index.html と同じ場所に置く)
-const MY_ICONS={'ステータス':'','メッセージ':'','マップ':'','持ち物':'','設定':''};
+const ICON={STATUS:'M12 4a4 4 0 110 8 4 4 0 010-8M4 21c1-9 15-9 16 0',MESSAGES:'M3 6h18v12H3zl9 7 9-7',MAP:'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',ITEMS:'M5 8h14l1 13H4zM9 8V5h6v3',SETTINGS:'M4 7h16M4 17h16M9 4v6M15 14v6'};
+// 自分のアイコン画像を使う場合は '' の中にファイル名を書く
+const MY_ICONS={STATUS:'',MESSAGES:'',MAP:'',ITEMS:'',SETTINGS:''};
 const icon=n=>MY_ICONS[n]?'<img src="'+MY_ICONS[n]+'" alt="" width="30" height="30">':'<svg viewBox="0 0 24 24"><path d="'+(ICON[n]||'M12 3l9 9-9 9-9-9z')+'"/></svg>';
 // 手の骨格(緑の線と赤い点)
 const BONES=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[0,17]];
@@ -171,108 +185,101 @@ function beep(f){
   g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.15);
   o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.15);
 }
-const DESC={'ステータス':'名前とレベルを確認します','メッセージ':'受信と送信を管理します','マップ':'現在地と目的地を表示します','持ち物':'所持している道具の一覧です','設定':'音と表示を調整します'};
-const EASE='cubic-bezier(.22,.8,.24,1)';
-let side='right',wheel=null,sub=null,falling,raf;
-const NS='http://www.w3.org/2000/svg';
+const DESC={STATUS:'Name and level',MESSAGES:'Inbox and outgoing',MAP:'Your place and target',ITEMS:'Things you carry',SETTINGS:'Sound and display'};
+const EASE='cubic-bezier(.22,.8,.24,1)',NS='http://www.w3.org/2000/svg',R=84,R2=146;
+let hand='right',wheel=null,sub=null,falling,raf,canOpen=true;
 function make(cls,parent,tag='div'){const e=document.createElement(tag);e.className=cls;parent.append(e);return e}
 function place(e,x,y){e.style.left=x+'px';e.style.top=y+'px'}
-// 点 → 細い線の枠 → パネル の順に展開
-function unfold(e,origin){
-  e.style.transformOrigin=origin;
-  e.animate([{transform:'scale(.01,.006)',opacity:1,background:'transparent'},{transform:'scale(1,.006)',offset:.35,background:'transparent'},{transform:'scale(1,1)',offset:.75,background:'transparent'},{transform:'scale(1,1)',opacity:1}],{duration:380,easing:EASE});
+// 画面からはみ出す時だけ、中心を内側へ寄せる
+function fit(x,y){
+  const clamp=(v,a,b)=>Math.max(a,Math.min(v,b)),top=sub?R2+36:R+32;
+  return {x:clamp(x,116,innerWidth-116),y:clamp(y,top+44,innerHeight-224)};
 }
-// 円弧上の配置。回転はばねで動かし、慣性を残して止める
 function frame(now){
   if(!wheel)return;
-  const w=wheel;
+  const w=wheel;pose(w,now);
   w.vel=w.vel*0.76+(w.target-w.rot)*0.06;w.rot+=w.vel;
   w.items.forEach((b,i)=>{
-    const off=i-w.rot,a=off*0.66;
-    const k=Math.max(0,Math.min(1,(now-w.born-140-Math.abs(i-2)*55)/300)),e=1-Math.pow(1-k,3);
-    const r=w.R*(w.out?0:e),ang=a-(1-e)*0.7;
-    place(b,w.cx+w.dir*Math.cos(ang)*r,w.cy+Math.sin(ang)*r);
-    b.style.opacity=e*Math.max(0,Math.min(1,(1.75-Math.abs(a))*2.5));
-    b.style.pointerEvents=Math.abs(a)<1.5?'auto':'none';
-    b.style.scale=0.6+0.4*e+(i===w.sel?0.14:0);
+    const k=Math.max(0,Math.min(1,(now-w.born-120-i*55)/320));
+    const e=(1-Math.pow(1-k,3))*(w.out?Math.max(0,1-(now-w.out)/260):1);
+    const a=(-90+(i-w.rot)*72)*Math.PI/180-(1-e)*0.9;
+    place(b,Math.cos(a)*R*e,Math.sin(a)*R*e);
+    b.style.opacity=e;b.style.scale=(0.4+0.6*e)*(i===w.sel?1.18:1);
   });
   raf=requestAnimationFrame(frame);
 }
 function openMenu(x,y){
-  closeMenu();aim=null;
-  const m=$('menu'),left=side==='left',W=innerWidth,H=innerHeight;
-  m.style.display='flex';beep(1320);setTimeout(()=>beep(1760),90);
-  const R=W<420?100:122,dir=left?1:-1,cx=left?34:W-34,cy=Math.max(180,Math.min(y,H-340));
-  const panel=make('main',m);panel.style.width=R+52+'px';panel.style.height=2*R+70+'px';
-  place(panel,left?8:W-R-60,cy-R-35);unfold(panel,left?'0 50%':'100% 50%');
-  const ring=make('ring',m);ring.style.width=ring.style.height=2*R+'px';place(ring,cx-R,cy-R);
-  ring.animate([{transform:'rotate('+(-90*dir)+'deg) scale(.2)',opacity:0},{transform:'none',opacity:1}],{duration:460,easing:EASE});
-  const detail=make('detail',m);detail.style.width=Math.min(260,W-32)+'px';
-  place(detail,left?16:W-16-Math.min(260,W-32),cy+R+48);unfold(detail,left?'0 0':'100% 0');
-  wheel={cx,cy,R,dir,detail,rot:1,target:2,vel:0,sel:-1,born:performance.now(),items:[]};
+  closeMenu();aim=null;canOpen=false;
+  hand=x>=innerWidth/2?'right':'left';
+  const m=$('menu');m.style.display='flex';beep(1320);setTimeout(()=>beep(1760),90);
+  const hub=make('hub',m),dot=make('dot',hub),ring=make('ring',hub);
+  dot.animate([{transform:'scale(0)'},{transform:'scale(2.4)',offset:.4},{transform:'scale(1)'}],{duration:420,easing:EASE});
+  ring.animate([{transform:'scale(.04) rotate(-120deg)',opacity:0},{transform:'scale(.5)',opacity:1,offset:.35},{transform:'none',opacity:1}],{duration:520,easing:EASE});
+  const detail=make('detail',hub);
+  detail.animate([{transform:'translateY(-90px) scale(.05,.02)',opacity:0},{transform:'translateY(0) scale(1,.04)',opacity:1,offset:.55},{transform:'none',opacity:1}],{duration:480,delay:120,easing:EASE,fill:'backwards'});
+  wheel={hub,detail,tx:x,ty:y,x,y,rot:-1,target:0,vel:0,sel:-1,dir:hand==='right'?-1:1,born:performance.now(),items:[]};
+  const start=fit(x,y);wheel.x=start.x;wheel.y=start.y;
   Object.keys(MENU).forEach((name,i)=>{
-    const b=make('cat',m,'button');b.innerHTML=icon(name)+'<span>'+name+'</span>';
+    const b=make('cat',hub,'button');b.innerHTML=icon(name)+'<span>'+name+'</span>';
     b.onclick=()=>choose(i,name);wheel.items.push(b);
   });
-  show('メニュー','項目をつまんで選んでください',1);
+  show('MENU','Pinch and release to select');
   frame(performance.now());
 }
-// 古い情報は横へ抜け、新しい情報は反対側から入る
 function show(title,text,way=wheel.dir){
   const box=wheel.detail;
   for(const old of box.children){
-    old.classList.add('old');
-    old.animate([{opacity:1},{transform:'translateX('+(-40*way)+'px)',opacity:0}],{duration:220,easing:EASE,fill:'forwards'}).onfinish=()=>old.remove();
+    old.animate([{opacity:1},{transform:`translateX(${-40*way}px)`,opacity:0}],{duration:220,easing:EASE,fill:'forwards'}).onfinish=()=>old.remove();
   }
   const n=make('page',box);make('',n,'b').textContent=title;make('',n,'p').textContent=text;
-  n.animate([{transform:'translateX('+40*way+'px)',opacity:0},{transform:'none',opacity:1}],{duration:280,easing:EASE});
+  n.animate([{transform:`translateX(${40*way}px)`,opacity:0},{transform:'none',opacity:1}],{duration:280,easing:EASE});
+}
+function ripple(b){
+  const r=make('ripple',wheel.hub);r.style.left=b.style.left;r.style.top=b.style.top;
+  r.animate([{scale:.8,opacity:1},{scale:2.1,opacity:0}],{duration:520,easing:EASE,fill:'forwards'}).onfinish=()=>r.remove();
 }
 function choose(i,name){
   if(!wheel)return;
-  const again=wheel.sel===i;
-  wheel.sel=i;wheel.target=i;
+  const again=wheel.sel===i&&sub;
+  wheel.sel=i;
+  let step=((i-wheel.target)%5+5)%5;if(step>2)step-=5;wheel.target+=step;
   wheel.items.forEach((b,k)=>b.classList.toggle('on',k===i));
-  beep(880);
-  if(again&&sub)return;
+  beep(880);ripple(wheel.items[i]);
+  if(again)return;
   show(name,DESC[name]);fold(false);openSub(name);
 }
-// 選んだカテゴリーの定位置から、弧を描いて子項目が派生する
 function openSub(name){
-  const {cx,cy,R,dir}=wheel,m=$('menu'),W=innerWidth;
-  const root=make('sub',m),svg=document.createElementNS(NS,'svg');svg.setAttribute('class','lines');root.append(svg);
-  const px=cx+dir*R,list=MENU[name],width=Math.max(110,Math.min(150,W-R-100));
-  sub={root,px,py:cy,buttons:[]};
-  list.forEach((item,i)=>{
-    const off=i-(list.length-1)/2,x=cx+dir*(R+48+width/2+(1-Math.abs(off))*12),y=cy+off*66;
+  const root=make('sub',wheel.hub),svg=document.createElementNS(NS,'svg');root.append(svg);
+  sub={root,buttons:[]};
+  MENU[name].forEach((item,i)=>{
+    const a=(-90+(i?32:-32))*Math.PI/180,x=Math.cos(a)*R2,y=Math.sin(a)*R2;
     const line=document.createElementNS(NS,'path');
-    line.setAttribute('d',`M${px+dir*32} ${cy} C${px+dir*52} ${cy} ${px+dir*28} ${y} ${x-dir*width/2} ${y}`);
-    line.setAttribute('pathLength','1');svg.append(line);
-    line.animate([{strokeDashoffset:1},{strokeDashoffset:0}],{duration:320,delay:i*45,easing:EASE,fill:'backwards'});
-    const b=make('leaf',root,'button');b.textContent=item;b.style.width=width+'px';place(b,x,y);
-    const from=`translate(${px-x}px,${cy-y}px) scale(.2)`;
-    b.dataset.from=from;
-    b.animate([{transform:from,opacity:0},{transform:`translate(${(px-x)*.4}px,${(cy-y)*.1}px) scale(.75)`,opacity:.8,offset:.5},{transform:'none',opacity:1}],{duration:360,delay:i*45,easing:EASE,fill:'backwards'});
+    line.setAttribute('d',`M0 ${-R} Q${x*.3} ${y} ${x} ${y}`);line.setAttribute('pathLength','1');svg.append(line);
+    line.animate([{strokeDashoffset:1},{strokeDashoffset:0}],{duration:320,delay:i*60,easing:EASE,fill:'backwards'});
+    const b=make('leaf',root,'button');b.textContent=item;place(b,x,y);
+    b.dataset.from=`translate(${-x}px,${-R-y}px) scale(.15)`;
+    b.animate([{transform:b.dataset.from,opacity:0},{transform:'none',opacity:1}],{duration:380,delay:i*60,easing:EASE,fill:'backwards'});
     b.onclick=()=>{
-      sub.buttons.forEach(o=>o.classList.toggle('on',o===b));beep(990);
-      if(item==='閉じる')return dismiss();
-      if(item.startsWith('効果音'))sound=!sound;
-      show(item,item.startsWith('効果音')?'効果音は'+(sound?'オン':'オフ')+'です':item+'を選びました');
+      sub.buttons.forEach(o=>o.classList.toggle('on',o===b));beep(990);ripple(b);
+      if(item==='CLOSE')return dismiss();
+      if(item==='SOUND')sound=!sound;
+      show(item,item==='SOUND'?'Sound is '+(sound?'on':'off'):item+' selected');
     };
     sub.buttons.push(b);
   });
 }
-// 子項目を親へ吸い込んで閉じる
 function fold(reset=true){
   if(!sub)return;
   const s=sub;sub=null;s.root.classList.add('gone');
   for(const b of s.buttons)b.animate([{transform:'none',opacity:1},{transform:b.dataset.from,opacity:0}],{duration:240,easing:EASE,fill:'forwards'});
   setTimeout(()=>s.root.remove(),250);
-  if(reset&&wheel){wheel.sel=-1;wheel.items.forEach(b=>b.classList.remove('on'));show('メニュー','項目をつまんで選んでください',-wheel.dir)}
+  if(reset&&wheel){wheel.sel=-1;wheel.items.forEach(b=>b.classList.remove('on'));show('MENU','Pinch and release to select')}
 }
+// 中心の光点へ収束して消える
 function dismiss(){
   if(!wheel||wheel.out)return;
-  fold(false);wheel.out=true;$('menu').classList.add('out');
-  clearTimeout(falling);falling=setTimeout(closeMenu,280);
+  fold(false);wheel.out=performance.now();$('menu').classList.add('out');
+  clearTimeout(falling);falling=setTimeout(closeMenu,300);
 }
 function dropMenu(){
   $('menu').classList.add('fall');beep(440);
@@ -293,11 +300,11 @@ function pointAt(x,y){
 function onSwipe(s){
   if(!isOpen()){
     const right=s.from.x>=innerWidth/2;
-    if(s.dir==='down'||s.dir===(right?'left':'right')){side=right?'left':'right';openMenu(s.from.x,s.from.y-60)}
+    if(s.dir==='down'||s.dir===(right?'left':'right'))openMenu(s.from.x,s.from.y);
   }
   else if(s.dir==='down'||!wheel)return;
   else if(s.dir==='diag')dropMenu();
-  else if(s.dir===(side==='left'?'left':'right'))(aim?.isConnected?aim:wheel.items[Math.round(wheel.target)]).click();
+  else if(s.dir===(hand==='right'?'left':'right'))(aim?.isConnected?aim:wheel.items[0]).click();
   else if(sub)fold();
   else dismiss();
 }
@@ -310,20 +317,26 @@ function onHand(points,t,world){
   const cur=$('cursor');drawHand(points);
   if(!points){
     cur.style.display='none';setHover(null);
-    lost??=t;if(t-lost>600)gesture.reset(); // 一瞬の見失いは無視
+    lost??=t;
+    if(t-lost>700){gesture.reset();canOpen=true;if(!locked())dismiss()} // 空間固定中は手が外れても残す // 範囲外に出たら収束
     return;
   }
   lost=null;
-  const r=gesture.update(points,t,innerHeight,innerWidth,isOpen(),world,facing==='environment');
+  const r=gesture.update(points,t,innerHeight,innerWidth,isOpen(),world),anchor=points[9];
   cur.style.display='block';cur.style.left=r.cursor.x+'px';cur.style.top=r.cursor.y+'px';
   cur.classList.toggle('pinch',r.pinched);
-  cur.style.boxShadow=r.ready&&!isOpen()?'0 0 0 10px #2dff6a88':'none';
-  if(!isOpen())$('info').textContent=r.ready?'準備OK:振り下ろしてください':'人差し指と中指をそろえて立ててください';
-  const box=hover?.isConnected?hover.getBoundingClientRect():null;
-  const far=!box||Math.hypot(r.cursor.x-(box.x+box.width/2),r.cursor.y-(box.y+box.height/2))>box.width*0.7;
-  if(!isOpen())setHover(null);else if(!r.aiming||far)setHover(pointAt(r.cursor.x,r.cursor.y));
+  if(!isOpen()){
+    $('info').textContent='Hold your open palm to open';
+    if(!r.palm)canOpen=true;
+    if(r.openPalm&&canOpen)openMenu(anchor.x,anchor.y);
+  }else if(wheel){
+    if(r.follow){wheel.tx=anchor.x;wheel.ty=anchor.y} // 開いた手には追従、指を曲げると固定
+    if(r.fist){canOpen=true;dismiss()} // 握って閉じた後は、手を開けばすぐ再表示できる
+  }
+  // つまんだまま移動した先を選び、離した時に決定する(離しかけの間は対象を固定)
+  if(!(r.pinched&&r.ratio>0.45)&&!r.release)setHover(isOpen()?pointAt(r.cursor.x,r.cursor.y):null);
+  if(r.release&&hover?.isConnected)hover.click();
   if(r.swipe)onSwipe(r.swipe);
-  if(r.click&&hover)hover.click();
 }
 let facing='user',seen=0,seenAt=0;
 const stream=f=>navigator.mediaDevices.getUserMedia({video:{facingMode:f,width:{ideal:1280}},audio:false});
@@ -343,7 +356,7 @@ async function useCamera(f){
   const v=$('video');v.srcObject?.getTracks().forEach(x=>x.stop());
   v.srcObject=await stream(f);await v.play();
   facing=f;v.classList.toggle('rear',f==='environment');
-  $('swap').textContent=f==='user'?'外カメラに切替':'内カメラに切替';
+  $('swap').textContent=f==='user'?'REAR CAMERA':'FRONT CAMERA';
   closeMenu();gesture.reset();seen=0;
   fails=0;drawHand(null);
   if(build)await rebuild();else busy=false;
@@ -374,7 +387,7 @@ $('start').onclick=async()=>{
       runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:0.4,minHandPresenceConfidence:0.4,minTrackingConfidence:0.4}));
     build=cpu=>cpu?make('CPU'):make('GPU').catch(()=>make('CPU'));
     model=await build();
-    msg.textContent='2本指で内側へスライド(または振り下ろし)すると、反対側に開く / つまむと決定 / 内側へスライドで詳細';
+    msg.textContent='Open palm: menu / Pinch, move, release: select / Fist: close';
     let last=-1;
     (function loop(){
       // 映像の準備ができていないコマは渡さない
@@ -406,4 +419,56 @@ $('start').onclick=async()=>{
 };
 // カメラなしの確認用: Mキーで開閉
 addEventListener('keydown',e=>{if(e.key==='m')$('menu').style.display==='flex'?closeMenu():openMenu(innerWidth*.7,80)});
+// ===== 空間固定:端末の姿勢を仮想カメラに反映する =====
+let lockOn=true,qGoal=null,qNow=null,qTime=0,listening=false;
+const qMul=(a,b)=>[a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
+const qAxis=(x,y,z,r)=>[x*Math.sin(r/2),y*Math.sin(r/2),z*Math.sin(r/2),Math.cos(r/2)];
+const locked=()=>lockOn&&qNow!==null;
+function onTilt(e){
+  if(e.beta===null||e.alpha===null)return;
+  const k=Math.PI/180,screenAngle=(screen.orientation?.angle??window.orientation??0)*k;
+  // Y(alpha)→X(beta)→Z(-gamma)、背面を視線にする補正、画面の向きの補正
+  let q=qMul(qMul(qAxis(0,1,0,e.alpha*k),qAxis(1,0,0,e.beta*k)),qAxis(0,0,1,-e.gamma*k));
+  qGoal=qMul(qMul(q,qAxis(1,0,0,-Math.PI/2)),qAxis(0,0,1,-screenAngle));
+  if(!qNow)qNow=qGoal;
+}
+// 手ブレは弱く、大きな動きは素早く追う球面補間
+function smooth(now){
+  const dt=Math.min(0.05,(now-qTime)/1000);qTime=now;
+  if(!qGoal||dt<=0)return;
+  let dot=qNow.reduce((n,v,i)=>n+v*qGoal[i],0);const sign=dot<0?-1:1;
+  const angle=2*Math.acos(Math.min(1,Math.abs(dot)));
+  const speed=angle<0.004?2:6+24*Math.min(1,angle/0.12),t=1-Math.exp(-speed*dt);
+  const q=qNow.map((v,i)=>v+(qGoal[i]*sign-v)*t),len=Math.hypot(...q);
+  qNow=q.map(v=>v/len);
+}
+function pose(w,now){
+  const m=$('menu'),W=innerWidth,H=innerHeight;smooth(now);
+  m.classList.toggle('locked',locked());
+  if(!locked()){
+    w.q0=null;w.hub.style.visibility='';
+    const goal=fit(w.tx,w.ty);w.x+=(goal.x-w.x)*0.22;w.y+=(goal.y-w.y)*0.22;
+    w.hub.style.transform=`translate(${w.x}px,${w.y}px)`;return;
+  }
+  if(!w.q0){ // この向きを基準に、空間の一点へ固定する
+    w.q0=qNow;w.x=Math.max(116,Math.min(W-116,w.x));w.y=Math.max(R2+80,Math.min(H-224,w.y));
+  }
+  const [x,y,z,s]=qMul([-qNow[0],-qNow[1],-qNow[2],qNow[3]],w.q0); // 現在のカメラから見た回転
+  const a=1-2*(y*y+z*z),b=2*(x*y-z*s),c=2*(x*z+y*s),d=2*(x*y+z*s),e=1-2*(x*x+z*z),f=2*(y*z-x*s),g=2*(x*z-y*s),h=2*(y*z+x*s),i=1-2*(x*x+y*y);
+  const F=Math.max(W,H),X=w.x-W/2,Y=w.y-H/2;
+  m.style.perspective=F+'px';
+  w.hub.style.visibility=g*X-h*Y-i*F<-0.25*F?'':'hidden'; // 真横や背後は描かない
+  w.hub.style.transform=`translate3d(${W/2}px,${H/2}px,${F}px) matrix3d(${a},${-d},${g},0,${-b},${e},${-h},0,${c},${-f},${i},0,0,0,0,1) translate3d(${X}px,${Y}px,${-F}px)`;
+}
+async function enableTilt(){
+  const D=window.DeviceOrientationEvent;if(!D||listening)return;
+  try{if(D.requestPermission&&await D.requestPermission()!=='granted')throw 0}
+  catch(e){$('info').textContent='Motion access denied: menu follows your hand';return}
+  listening=true;addEventListener('deviceorientation',onTilt);
+}
+$('start').addEventListener('click',()=>{$('lock').hidden=false;enableTilt()}); // iOSは操作直後に許可を求める
+$('lock').onclick=()=>{
+  if(!listening){lockOn=true;enableTilt()}else lockOn=!lockOn;
+  $('lock').textContent='SPACE LOCK: '+(lockOn?'ON':'OFF');
+};
 </script></body></html>
