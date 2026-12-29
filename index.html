@@ -137,29 +137,29 @@ function createSwiper(){
   };
 }
 function createGesture(){
-  const sw=createSwiper();let two=0,armed=0,tilt=0,scroll=false,palmAt=null,fistAt=null,off=null,cur=null;
+  const sw=createSwiper();let palmAt=null,fistAt=null,pinch=0,scroll=false,cur=null;
   return {
-    reset(){sw.reset();two=armed=tilt=0;scroll=false;palmAt=fistAt=off=cur=null},
+    reset(){sw.reset();palmAt=fistAt=cur=null;pinch=0;scroll=false},
     update(p,t,h,w,open,world){
       const q=world?.length===21?world:p, scale=d3(q[0],q[9])||1;
       const ext=i=>d3(q[i],q[0])/(d3(q[i-2],q[0])||1);
-      const palm=[8,12,16,20].every(i=>ext(i)>1.1);
+      const ratio=d3(q[4],q[8])/scale;
+      // つまむとスクロール(2コマで開始、少し離せば終了)
+      if(!scroll){pinch=ratio<0.33?pinch+1:0;scroll=pinch>=2}
+      else if(ratio>0.48){scroll=false;pinch=0}
+      const palm=!scroll&&ratio>0.5&&[8,12,16,20].every(i=>ext(i)>1.1);
       palmAt=palm?palmAt??t:null;
-      const fist=[8,12,16,20].every(i=>ext(i)<0.95);
-      fistAt=fist?fistAt??t:null;
-      const V=ext(8)>1.05&&ext(12)>1.05&&ext(8)+ext(12)-ext(16)-ext(20)>0.3;
-      // スクロール姿勢: 2本をそろえ、30度以上横に傾ける
-      const lean=Math.atan2(Math.abs((p[8].x+p[12].x)/2-p[0].x),p[0].y-(p[8].y+p[12].y)/2)*180/Math.PI;
-      const sideways=V&&d3(q[8],q[12])<scale*0.45&&lean>(scroll?22:32)&&lean<100;
-      tilt=sideways?Math.min(5,Math.max(0,tilt)+1):Math.max(-3,Math.min(0,tilt)-1);
-      if(tilt>=3)scroll=true;else if(tilt<=-3)scroll=false;
-      two=V&&!sideways?two+1:0;
-      if(two>=2)armed=t+600;
+      const curled=!scroll&&ratio>0.45&&[8,12,16,20].every(i=>ext(i)<0.95);
+      fistAt=curled?fistAt??t:null;
+      // 人差し指だけのスワイプ: 閉じている時は開く、開いている時は斜め振り下ろしだけ
+      const point=!scroll&&ext(8)>1.1&&ext(12)<1.05;
       let swipe=null;
-      if(!scroll&&!sideways&&t<=armed)swipe=sw.push(p[9].x,p[9].y,t,w,h,open);else sw.reset();
-      // カーソルは人差し指の指先(なめらかにする)
-      cur=cur?{x:cur.x+(p[8].x-cur.x)*0.45,y:cur.y+(p[8].y-cur.y)*0.45}:{x:p[8].x,y:p[8].y};
-      return {swipe,scroll,sideways,curled:fist,palm,follow:palm,cursor:cur,
+      if(point)swipe=sw.push(p[8].x,p[8].y,t,w,h,open);else sw.reset();
+      if(open&&swipe&&swipe.dir!=='diag')swipe=null;
+      // カーソルは人差し指の指先。小さな揺れは強く抑え、大きな動きは素早く追う
+      if(!cur)cur={x:p[8].x,y:p[8].y};
+      else{const a=Math.max(0.18,Math.min(0.75,d(p[8],cur)/70));cur={x:cur.x+(p[8].x-cur.x)*a,y:cur.y+(p[8].y-cur.y)*a}}
+      return {swipe,scroll,curled,palm,follow:palm,cursor:cur,
         openPalm:palmAt!==null&&t-palmAt>=350,fist:fistAt!==null&&t-fistAt>=700};
     }
   };
@@ -344,15 +344,29 @@ function setHover(el){
 }
 // ===== Dwell Selection:指先を止めると円形ゲージが進み、1周で決定 =====
 const DWELL={
-  time:1200,      // 決定までの時間(ms)
-  tolerance:32,   // 指の許容移動距離(px)
-  spin:0.6,       // ゲージの回転速度(回/秒)
-  cooldown:700    // クリック後の待ち時間(ms)
+  time:700,       // 決定までの時間(ms)
+  tolerance:60,   // 指の許容移動距離(px)
+  spin:0.9,       // ゲージの回転速度(回/秒)
+  cooldown:600,
+  reach:24,       // ボタンの外側でも反応する余白(px)
+  grace:150       // 一瞬外れても続きから数える時間(ms)   // クリック後の待ち時間(ms)
 };
 function createDwell(){
-  let target=null,start=0,anchor=null,last=0,cool=0,blocked=null,ring=null;
+  let target=null,start=0,anchor=null,away=null,last=0,cool=0,blocked=null,ring=null;
   const hide=()=>{ring?.remove();ring=null};
-  const reset=()=>{target=null;hide()};
+  const reset=()=>{target=null;away=null;hide()};
+  // 指先にいちばん近いボタン(少し外でも吸い付く)
+  const near=c=>{
+    let best=null,min=1e9;
+    for(const b of document.querySelectorAll('#menu button')){
+      if(getComputedStyle(b).pointerEvents==='none')continue;
+      const r=b.getBoundingClientRect(),gap=Math.hypot(c.x-r.x-r.width/2,c.y-r.y-r.height/2)-Math.max(r.width,r.height)/2;
+      const limit=b===target?DWELL.reach+14:DWELL.reach;
+      if(gap<limit&&gap<min){best=b;min=gap}
+    }
+    if(best?.classList.contains('cat'))aim=best;
+    return best;
+  };
   function draw(p,elapsed){
     if(!ring){
       ring=document.createElement('div');ring.className='dwell';
@@ -381,19 +395,19 @@ function createDwell(){
     update(t,c,enabled){
       const gap=t-last;last=t;
       if(!enabled){reset();return}
-      let el=pointAt(c.x,c.y);
-      // 枠の少し外までは同じボタンとみなし、揺れで切れないようにする
-      if(target?.isConnected&&el!==target){
-        const b=target.getBoundingClientRect();
-        if(c.x>b.left-8&&c.x<b.right+8&&c.y>b.top-8&&c.y<b.bottom+8)el=target;
-      }
+      let el=near(c);
+      // 一瞬だけ外れた時は、ゲージを止めて待つ
+      if(target&&!el){
+        away??=t;
+        if(t-away<DWELL.grace&&target.isConnected)return;
+      }else if(away!==null){start+=t-away;away=null}
       if(blocked&&el!==blocked)blocked=null; // 一度離れるまで同じボタンは押さない
       if(!el||el===blocked||t<cool){reset();return}
       if(el!==target||gap>250||Math.hypot(c.x-anchor.x,c.y-anchor.y)>DWELL.tolerance){
         hide();target=el;start=t;anchor={x:c.x,y:c.y};return;
       }
       const p=Math.min(1,(t-start)/DWELL.time);
-      if(p<0.08)return;
+      if(p<0.03)return;
       draw(p,t-start);
       if(p>=1){finish(el);target=null;blocked=el;cool=t+DWELL.cooldown;el.click()}
     }
@@ -404,8 +418,9 @@ let lost=null;
 function onHand(points,t,world){
   const cur=$('cursor');drawHand(points);
   if(!points){
-    cur.style.display='none';scrollEnd();dwell.reset();setHover(null);
+    cur.style.display='none';scrollEnd();
     lost??=t;
+    if(t-lost>200){dwell.reset();setHover(null)}
     if(t-lost>700){gesture.reset();canOpen=true;if(!locked())dismiss()}
     return;
   }
@@ -421,9 +436,9 @@ function onHand(points,t,world){
     if(r.follow){wheel.tx=anchor.x;wheel.ty=anchor.y}
     if(r.fist){canOpen=true;dismiss()}
   }
-  if(r.scroll)scrollDrag(anchor.y,t);else scrollEnd();
+  if(r.scroll)scrollDrag(r.cursor.y,t);else scrollEnd();
   // 手のひら全開(追従中)・スクロール中・握っている間はゲージを進めない
-  dwell.update(t,r.cursor,isOpen()&&!!wheel&&!wheel.out&&!r.palm&&!r.scroll&&!r.sideways&&!r.curled&&Math.abs(wheel.vel)<30);
+  dwell.update(t,r.cursor,isOpen()&&!!wheel&&!wheel.out&&!r.palm&&!r.scroll&&!r.curled&&Math.abs(wheel.vel)<30);
   setHover(dwell.target);
   if(r.swipe){dwell.reset();onSwipe(r.swipe)}
 }
@@ -476,7 +491,7 @@ $('start').onclick=async()=>{
       runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:0.4,minHandPresenceConfidence:0.4,minTrackingConfidence:0.4}));
     build=cpu=>cpu?make('CPU'):make('GPU').catch(()=>make('CPU'));
     model=await build();
-    msg.textContent='Open palm: menu / Hold fingertip on a button: select / Tilted two fingers: scroll / Fist: close';
+    msg.textContent='Open palm: menu / Index fingertip on a button: select / Pinch and move: scroll / Fist: close';
     let last=-1;
     (function loop(){
       // 映像の準備ができていないコマは渡さない
