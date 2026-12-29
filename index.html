@@ -103,6 +103,7 @@ body,button,.page{font-family:"SAO UI","Hiragino Sans","Yu Gothic",sans-serif}
 .dwell .track{stroke:#ffffffaa;stroke-width:1}
 .dwell .arc{stroke:#f29a1f;stroke-width:3.5;stroke-linecap:round}
 .dwell .head{fill:#fff;stroke:#f29a1f}
+#menu.fall{transform:translateY(100vh)!important;transition:transform .35s ease-in,opacity .35s ease-in!important}
 </style></head><body>
 <video id="video" playsinline muted></video>
 <canvas id="fx"></canvas><div id="menu"></div><button id="lock" hidden>SPACE LOCK: ON</button><button id="swap" hidden>REAR CAMERA</button><div id="cursor"></div>
@@ -145,12 +146,13 @@ function createGesture(){
       const ext=i=>d3(q[i],q[0])/(d3(q[i-2],q[0])||1);
       const ratio=d3(q[4],q[8])/scale;
       // つまむとスクロール(2コマで開始、少し離せば終了)
-      if(!scroll){pinch=ratio<0.33?pinch+1:0;scroll=pinch>=2}
+      const grip=!scroll&&[8,12,16,20].every(i=>ext(i)<0.9);
+      if(!scroll){pinch=!grip&&ratio<0.33?pinch+1:0;scroll=pinch>=2}
       else if(ratio>0.48){scroll=false;pinch=0}
       // 4本中3本が伸びていれば手のひら。0.2秒までの判定抜けは無視する
       const palm=!scroll&&[8,12,16,20].filter(i=>ext(i)>1.05).length>=3;
       if(palm){palmAt??=t;palmSeen=t}else if(t-palmSeen>200)palmAt=null;
-      const curled=!scroll&&ratio>0.45&&[8,12,16,20].every(i=>ext(i)<0.95);
+      const curled=grip||!scroll&&ratio>0.45&&[8,12,16,20].every(i=>ext(i)<0.95);
       fistAt=curled?fistAt??t:null;
       // 人差し指だけのスワイプ: 閉じている時は開く、開いている時は斜め振り下ろしだけ
       const point=!scroll&&(open?ext(8)>1.1&&ext(12)<1.05:ext(8)>1.05);
@@ -303,6 +305,7 @@ function dropMenu(){
   clearTimeout(falling);falling=setTimeout(closeMenu,350);
 }
 function closeMenu(){
+  if(typeof grab!=='undefined'){grab=null;$('menu').style.transform=$('menu').style.transition=''}
   clearTimeout(falling);cancelAnimationFrame(raf);wheel=sub=null;
   const m=$('menu');m.classList.remove('fall','out');m.style.display='none';m.innerHTML='';$('info').textContent='';
 }
@@ -415,11 +418,30 @@ function createDwell(){
   };
 }
 const dwell=createDwell();
+// ===== グーでつかんで引き下ろすと閉じる =====
+let grab=null,reopenAt=0;
+function endPull(){
+  if(!grab)return;
+  grab=null;const m=$('menu');
+  m.style.transition='transform .25s ease-out';m.style.transform='';$('info').textContent='';
+}
+function pullMenu(curled,y,t){
+  if(!wheel||wheel.out||$('menu').classList.contains('fall'))return;
+  if(!curled){if(grab&&t-grab.seen>200)endPull();return} // 一瞬の判定抜けは無視
+  if(!grab){grab={y,seen:t};beep(520)}
+  grab.seen=t;
+  const m=$('menu'),need=innerHeight*0.16,pull=Math.max(0,y-grab.y),p=Math.min(1,pull/need);
+  m.style.transition='transform .08s linear';
+  m.style.transform=`translateY(${pull}px) scale(${1-0.06-0.06*p})`;
+  $('info').textContent='PULL DOWN TO CLOSE  '+'●'.repeat(Math.round(p*5))+'○'.repeat(5-Math.round(p*5));
+  if(p>=1){grab=null;reopenAt=t+1500;canOpen=true;dropMenu()} // 閉じた直後の再表示を防ぐ
+}
 let lost=null;
 function onHand(points,t,world){
   const cur=$('cursor');drawHand(points);
   if(!points){
     cur.style.display='none';scrollEnd();
+    if(grab&&t-grab.seen>200)endPull();
     lost??=t;
     if(t-lost>200){dwell.reset();setHover(null)}
     if(t-lost>700){gesture.reset();canOpen=true;if(!locked())dismiss()}
@@ -432,10 +454,10 @@ function onHand(points,t,world){
   if(!isOpen()){
     $('info').textContent='Hold your open palm to open';
     if(!r.palm)canOpen=true;
-    if(r.openPalm&&canOpen)openMenu(anchor.x,anchor.y);
+    if(r.openPalm&&canOpen&&t>reopenAt)openMenu(anchor.x,anchor.y);
   }else if(wheel){
     if(r.follow){wheel.tx=anchor.x;wheel.ty=anchor.y}
-    if(r.fist){canOpen=true;dismiss()}
+    pullMenu(r.curled,anchor.y,t);
   }
   if(r.scroll)scrollDrag(r.cursor.y,t);else scrollEnd();
   // 手のひら全開(追従中)・スクロール中・握っている間はゲージを進めない
@@ -492,7 +514,7 @@ $('start').onclick=async()=>{
       runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:0.4,minHandPresenceConfidence:0.4,minTrackingConfidence:0.4}));
     build=cpu=>cpu?make('CPU'):make('GPU').catch(()=>make('CPU'));
     model=await build();
-    msg.textContent='Open palm: menu / Index fingertip on a button: select / Pinch and move: scroll / Fist: close';
+    msg.textContent='Open palm: menu / Index fingertip on a button: select / Pinch: scroll / Fist and pull down: close / Fist: close';
     let last=-1;
     (function loop(){
       // 映像の準備ができていないコマは渡さない
