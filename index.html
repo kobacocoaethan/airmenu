@@ -139,6 +139,7 @@ body,button,.page{font-family:"SAO UI","Hiragino Sans","Yu Gothic",sans-serif}
 .win .bar button.on{border-color:#f29a1f;background:#f29a1f}
 .win{touch-action:none}
 .win .body a.go,.win .body button.go{margin:3px 12px;padding:12px}
+#tapOpen{position:fixed;inset:0;z-index:300;display:grid;place-items:center;background:#d9dadccc;color:#333639;font-size:18px;text-decoration:none}
 </style></head><body>
 <video id="video" playsinline muted></video>
 <canvas id="fx"></canvas><div id="menu"></div><button id="lock" hidden>SPACE LOCK: ON</button><button id="swap" hidden>REAR CAMERA</button><div id="cursor"></div>
@@ -739,7 +740,12 @@ function createWindow(kind){
   look.onclick=()=>look.classList.toggle('on',view.classList.toggle('viewing'));
   touchView(w,shield);
   wins.push(w);
-  el('p','note',w.body,'Tap SPEAK and say what to search');
+  const site={GOOGLE:['Google','https://www.google.com/'],YOUTUBE:['YouTube','https://www.youtube.com/']}[kind];
+  el('p','note',w.body,site?'Open '+site[0]+' in a new tab, or tap SPEAK to search':'Tap SPEAK and say what to search');
+  if(site){
+    w.link.href=site[1];
+    const a=el('a','go',w.body,'Open '+site[0]+' ↗');a.href=site[1];a.target='_blank';a.rel='noopener noreferrer';
+  }
   w.box.addEventListener('pointerdown',e=>{
     focusWin(w);
     if(e.target.closest('a,button,input'))return;
@@ -890,6 +896,10 @@ function handZoom(p,world,t){
 document.addEventListener('click',e=>{
   const a=e.target.closest?.('.win a');if(!a||e.isTrusted)return;
   e.preventDefault();const tab=window.open(a.href,'_blank');
-  if(tab)tab.opener=null;else $('info').textContent='Safari needs a finger tap to open this link';
+  if(tab)tab.opener=null;else{
+    $('tapOpen')?.remove();
+    const o=el('a','',document.body,'Tap anywhere to open ↗');o.id='tapOpen';o.href=a.href;o.target='_blank';o.rel='noopener noreferrer';
+    o.onclick=()=>setTimeout(()=>o.remove(),100);setTimeout(()=>o.remove(),6000);
+  }
 });
 </script></body></html>
