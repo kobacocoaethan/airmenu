@@ -104,6 +104,7 @@ body,button,.page{font-family:"SAO UI","Hiragino Sans","Yu Gothic",sans-serif}
 .dwell .arc{stroke:#f29a1f;stroke-width:3.5;stroke-linecap:round}
 .dwell .head{fill:#fff;stroke:#f29a1f}
 #menu.fall{transform:translateY(100vh)!important;transition:transform .35s ease-in,opacity .35s ease-in!important}
+.spark{position:fixed;width:30px;height:30px;border-radius:50%;translate:-50% -50%;pointer-events:none;border:1px solid #fff;box-shadow:0 0 12px 4px #f29a1f99}
 </style></head><body>
 <video id="video" playsinline muted></video>
 <canvas id="fx"></canvas><div id="menu"></div><button id="lock" hidden>SPACE LOCK: ON</button><button id="swap" hidden>REAR CAMERA</button><div id="cursor"></div>
@@ -138,7 +139,7 @@ function createSwiper(){
   };
 }
 function createGesture(){
-  const sw=createSwiper();let palmSeen=0,palmAt=null,fistAt=null,pinch=0,scroll=false,cur=null;
+  const sw=createSwiper();let lapse=0,palmSeen=0,palmAt=null,fistAt=null,pinch=0,scroll=false,cur=null;
   return {
     reset(){sw.reset();palmAt=fistAt=cur=null;pinch=0;scroll=false},
     update(p,t,h,w,open,world){
@@ -157,7 +158,7 @@ function createGesture(){
       // 人差し指だけのスワイプ: 閉じている時は開く、開いている時は斜め振り下ろしだけ
       const point=!scroll&&(open?ext(8)>1.1&&ext(12)<1.05:ext(8)>1.05);
       let swipe=null;
-      if(point)swipe=sw.push(p[8].x,p[8].y,t,w,h,open);else sw.reset();
+      if(point){lapse=0;swipe=sw.push(p[8].x,p[8].y,t,w,h,open)}else if(++lapse>2)sw.reset();
       if(open&&swipe&&swipe.dir!=='diag')swipe=null;
       // カーソルは人差し指の指先。小さな揺れは強く抑え、大きな動きは素早く追う
       if(!cur)cur={x:p[8].x,y:p[8].y};
@@ -222,16 +223,17 @@ function frame(now){
     if(over){w.off-=over*Math.min(1,12*dt);w.vel*=0.8}
   }
   w.items.forEach((b,i)=>{
-    const k=clamp((now-w.born-i*55)/320,0,1),e=(1-Math.pow(1-k,3))*(w.out?Math.max(0,1-(now-w.out)/260):1);
+    const k=clamp((now-w.born-i*70)/(w.tip?420:320),0,1),e=(1-Math.pow(1-k,3))*(w.out?Math.max(0,1-(now-w.out)/260):1);
     const y=i*ROW-ROW-w.off,edge=clamp(1-(Math.abs(y)-ROW)/70,0,1);
-    place(b,0,y*e);
-    b.style.opacity=e*edge*(sub&&w.sel!==i?0.45:1);
-    b.style.scale=(0.4+0.6*e)*(w.sel===i?1.1:sub?0.88:1);
+    const from=w.tip&&!w.out?w.tip:{x:0,y:0};
+    place(b,from.x*(1-e),y*e+from.y*(1-e));
+    b.style.opacity=Math.min(1,k*3)*(w.out?e:1)*edge*(sub&&w.sel!==i?0.45:1);
+    b.style.scale=(0.15+0.85*e)*(w.sel===i?1.1:sub?0.88:1);
     b.style.pointerEvents=Math.abs(y)<ROW*1.4?'auto':'none';
   });
   raf=requestAnimationFrame(frame);
 }
-function openMenu(x,y){
+function openMenu(x,y,tip){
   closeMenu();aim=null;canOpen=false;
   hand=x>=innerWidth/2?'right':'left';
   const m=$('menu');m.style.display='flex';beep(1320);setTimeout(()=>beep(1760),90);
@@ -243,7 +245,15 @@ function openMenu(x,y){
     const b=make('cat',hub,'button');b.innerHTML=icon(name)+'<span>'+name+'</span>';
     b.onclick=()=>choose(i,name);wheel.items.push(b);
   });
+  if(tip){
+    wheel.tip={x:tip.x-wheel.x,y:tip.y-wheel.y};
+    spark(tip.x,tip.y);setTimeout(()=>spark(tip.x,tip.y),120);
+  }
   frame(performance.now());
+}
+function spark(x,y){
+  const e=make('spark',document.body);place(e,x,y);
+  e.animate([{scale:.2,opacity:1},{scale:2.6,opacity:0}],{duration:460,easing:EASE,fill:'forwards'}).onfinish=()=>e.remove();
 }
 function show(title,text){
   const box=wheel.detail,way=wheel.dir;box.style.display='';
@@ -331,10 +341,11 @@ function pointAt(x,y){
   if(el?.classList.contains('cat'))aim=el;
   return el;
 }
+let fingertip=null;
 function onSwipe(s){
   if(!isOpen()){
     const right=s.from.x>=innerWidth/2;
-    if(s.dir==='down'||s.dir===(right?'left':'right'))openMenu(s.from.x,s.from.y);
+    if(s.dir==='down'){const at=fingertip||s.from;openMenu(at.x,at.y,fingertip)}
   }
   else if(s.dir==='down'||!wheel)return;
   else if(s.dir==='diag')dropMenu();
@@ -452,9 +463,9 @@ function onHand(points,t,world){
   cur.style.display='block';cur.style.left=r.cursor.x+'px';cur.style.top=r.cursor.y+'px';
   cur.classList.toggle('scrolling',r.scroll);
   if(!isOpen()){
-    $('info').textContent='Hold your open palm to open';
+    $('info').textContent='Swipe your finger down to open';
     if(!r.palm)canOpen=true;
-    if(r.openPalm&&canOpen&&t>reopenAt)openMenu(anchor.x,anchor.y);
+    
   }else if(wheel){
     if(r.follow){wheel.tx=anchor.x;wheel.ty=anchor.y}
     pullMenu(r.curled,anchor.y,t);
@@ -463,6 +474,7 @@ function onHand(points,t,world){
   // 手のひら全開(追従中)・スクロール中・握っている間はゲージを進めない
   dwell.update(t,r.cursor,isOpen()&&!!wheel&&!wheel.out&&!r.palm&&!r.scroll&&!r.curled&&Math.abs(wheel.vel)<30);
   setHover(dwell.target);
+  fingertip={x:points[8].x,y:points[8].y};
   if(r.swipe){dwell.reset();onSwipe(r.swipe)}
 }
 let facing='user',seen=0,seenAt=0;
