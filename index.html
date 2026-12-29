@@ -204,8 +204,9 @@ function drawHand(p){
 let sound=true,audio;
 function beep(f){
   if(!sound||!audio)return;
+  if(audio.state!=='running')audio.resume().catch(()=>{}); // 中断されていたら再開
   const o=audio.createOscillator(),g=audio.createGain();
-  o.frequency.value=f;g.gain.setValueAtTime(.08,audio.currentTime);
+  o.frequency.value=f;g.gain.setValueAtTime(.35,audio.currentTime);
   g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.15);
   o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.15);
 }
@@ -514,10 +515,14 @@ $('swap').onclick=async()=>{
   $('swap').disabled=false;
 };
 const within=p=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error('timeout')),30000))]);
+document.addEventListener('pointerdown',()=>audio?.resume().catch(()=>{}));
 $('start').onclick=async()=>{
   const msg=$('msg'),video=$('video');$('start').hidden=true;
   try{
+    // 消音モードでもスピーカーから鳴らす(対応しているiOSのみ)
+    try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
     audio=new (window.AudioContext||window.webkitAudioContext)();
+    beep(880); // 起動時の確認音
     if(!navigator.mediaDevices?.getUserMedia)throw new Error('Camera unavailable here. Open the https URL in Safari');
     audio.resume();
     msg.textContent='Starting camera…';
