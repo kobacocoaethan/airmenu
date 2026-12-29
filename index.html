@@ -140,6 +140,11 @@ body,button,.page{font-family:"SAO UI","Hiragino Sans","Yu Gothic",sans-serif}
 .win{touch-action:none}
 .win .body a.go,.win .body button.go{margin:3px 12px;padding:12px}
 #tapOpen{position:fixed;inset:0;z-index:300;display:grid;place-items:center;background:#d9dadccc;color:#333639;font-size:18px;text-decoration:none}
+.win.list,.win.list .body{touch-action:pan-y}
+.win .video{display:flex;flex:none;align-items:center;gap:10px;margin:0 4px;padding:6px;text-align:left;border:1px solid #9a9ca0;background:#eeeff1;font-size:12px;letter-spacing:0;color:#333639}
+.win .video img{width:80px;height:60px;object-fit:cover}
+.win .video.hover{border-color:#f29a1f}
+.win .body form{display:flex;gap:6px;padding:0 8px}
 </style></head><body>
 <video id="video" playsinline muted></video>
 <canvas id="fx"></canvas><div id="menu"></div><button id="lock" hidden>SPACE LOCK: ON</button><button id="swap" hidden>REAR CAMERA</button><div id="cursor"></div>
@@ -731,7 +736,7 @@ function createWindow(kind){
   voiceBar(w);
   if(kind!=='GOOGLE'&&kind!=='VOICE'){
     const form=el('form','',w.box),input=el('input','',form);el('button','',form,'GO');
-    input.placeholder=kind==='YOUTUBE'?'Paste a YouTube link':'https://';input.inputMode='url';input.autocapitalize='off';
+    input.placeholder=kind==='YOUTUBE'?'Search or paste a link':'https://';if(kind==='URL')input.inputMode='url';input.autocapitalize='off';
     form.onsubmit=e=>{e.preventDefault();input.blur();const v=input.value.trim();if(/^\S+\.\S+$/.test(v))load(w,v);else if(v)search(w,v)};
   }
   w.z=1;w.px=w.py=0;
@@ -740,7 +745,8 @@ function createWindow(kind){
   look.onclick=()=>look.classList.toggle('on',view.classList.toggle('viewing'));
   touchView(w,shield);
   wins.push(w);
-  const site={GOOGLE:['Google','https://www.google.com/'],YOUTUBE:['YouTube','https://www.youtube.com/']}[kind];
+  const site={GOOGLE:['Google','https://www.google.com/'],}[kind];
+  if(kind==='YOUTUBE')el('p','note',w.body,'Tap SPEAK or type words, then choose a video');else
   el('p','note',w.body,site?'Open '+site[0]+' in a new tab, or tap SPEAK to search':'Tap SPEAK and say what to search');
   if(site){
     w.link.href=site[1];
@@ -755,10 +761,11 @@ function createWindow(kind){
   });
   focusWin(w);placeWin(w);appear(w);
 }
-function startGrab(w,mode,x,y,by,dirs){focusWin(w);winGrab={w,mode,x,y,by,dirs,ox:w.x,oy:w.y,ow:w.w,oh:w.h,px:w.px,py:w.py}}
+function startGrab(w,mode,x,y,by,dirs){focusWin(w);winGrab={w,mode,x,y,by,dirs,ox:w.x,oy:w.y,ow:w.w,oh:w.h,px:w.px,py:w.py,st:w.body.scrollTop}}
 function moveGrab(x,y,gain){
   const g=winGrab,w=g.w,dx=(x-g.x)*gain,dy=(y-g.y)*gain,W=innerWidth,H=innerHeight;
-  if(g.mode==='pan'){w.px=g.px+dx;w.py=g.py+dy;applyView(w)}
+  if(g.mode==='scroll'){w.body.scrollTop=g.st-dy}
+  else if(g.mode==='pan'){w.px=g.px+dx;w.py=g.py+dy;applyView(w)}
   else if(g.mode==='move'){w.x=lim(g.ox+dx,40,W-40);w.y=lim(g.oy+dy,40+w.h/2,H-80+w.h/2)}
   else{ // つかんだ端だけを動かし、反対側は固定
     const [sx,sy]=g.dirs;
@@ -785,7 +792,7 @@ function winPinch(p,pinch,firm){
     pinchWin=!!w;
     if(w){
       focusWin(w);
-      if(!hit?.closest('.bar a,.bar button,.voice,form'))startGrab(w,dirs?'size':!hit?.closest('.bar')&&w.z>1?'pan':'move',p[5].x,p[5].y,'hand',dirs);
+      if(!hit?.closest('.bar a,.bar button,.voice,form'))startGrab(w,dirs?'size':!hit?.closest('.bar')&&w.z>1?'pan':!hit?.closest('.bar')&&w.box.classList.contains('list')?'scroll':'move',p[5].x,p[5].y,'hand',dirs);
     }
   }
   wasPinch=pinch;
@@ -812,12 +819,15 @@ let voiceLang='ja-JP',rec=null;
 const session=type=>{try{if(navigator.audioSession)navigator.audioSession.type=type}catch(e){}};
 // 検索結果の行き先を大きなボタンで出す
 function search(w,q){
+  if(w.title.startsWith('YOUTUBE'))return ytSearch(w,q);
+  w.box.classList.remove('list');
   const body=w.body,enc=encodeURIComponent(q),google='https://www.google.com/search?q='+enc;
   body.innerHTML='';w.link.href=google;
   el('p','query',body,'“'+q+'”');
-  for(const [name,url] of [['Google ↗',google],['YouTube ↗','https://www.youtube.com/results?search_query='+enc]]){
+  for(const [name,url] of [['Google ↗',google],]){
     const a=el('a','go',body,name);a.href=url;a.target='_blank';a.rel='noopener noreferrer';
   }
+  el('button','go',body,'YouTube here').onclick=()=>ytSearch(w,q);
   const here=el('button','go',body,'Wikipedia here');
   here.onclick=()=>load(w,`https://${voiceLang.slice(0,2)}.m.wikipedia.org/w/index.php?search=${enc}`);
 }
@@ -902,4 +912,45 @@ document.addEventListener('click',e=>{
     o.onclick=()=>setTimeout(()=>o.remove(),100);setTimeout(()=>o.remove(),6000);
   }
 });
+// ===== YouTube: ウィンドウ内で検索して再生する(公式のAPIと埋め込みプレーヤー) =====
+const store={get(){try{return localStorage.getItem('ytKey')||''}catch(e){return this.v||''}},set(v){this.v=v;try{localStorage.setItem('ytKey',v)}catch(e){}}};
+function askKey(w,q,message){
+  const body=w.body;body.innerHTML='';
+  el('p','note',body,message||'Paste your YouTube API key once. It stays on this iPhone only');
+  const form=el('form','',body),input=el('input','',form);el('button','',form,'SAVE');
+  input.placeholder='API key';input.autocapitalize='off';input.autocomplete='off';
+  form.onsubmit=e=>{e.preventDefault();input.blur();if(input.value.trim()){store.set(input.value.trim());ytSearch(w,q)}};
+}
+async function ytSearch(w,q){
+  const body=w.body,key=store.get();
+  if(!key)return askKey(w,q);
+  if(w.h<380){w.y+=(380-w.h)/2;w.h=380}
+  setZoom(w,1);body.innerHTML='';el('p','note',body,'Searching…');
+  try{
+    const res=await fetch('https://www.googleapis.com/youtube/v3/search?'+new URLSearchParams({part:'snippet',type:'video',videoEmbeddable:'true',maxResults:'8',q,key}));
+    const data=await res.json();
+    if(!res.ok)return askKey(w,q,'YouTube refused the request ('+res.status+'). Check the key, or the daily limit');
+    w.results=data.items||[];w.query=q;list(w);
+  }catch(e){body.innerHTML='';el('p','note',body,'Network error. Try again')}
+}
+function list(w){
+  const body=w.body,doc=new DOMParser();body.innerHTML='';body.scrollTop=0;w.box.classList.add('list');
+  if(!w.results.length)el('p','note',body,'No videos found');
+  for(const item of w.results){
+    const b=el('button','video',body),img=el('img','',b);
+    img.src=item.snippet.thumbnails.default.url;img.alt='';
+    // APIの題名は &amp; などを含むので文字に戻す
+    el('span','',b,doc.parseFromString(item.snippet.title,'text/html').body.textContent);
+    b.onclick=()=>play(w,item.id.videoId);
+  }
+}
+function play(w,id){
+  const body=w.body;body.innerHTML='';w.box.classList.remove('list');
+  const back=el('button','go',body,'← Results');back.onclick=()=>list(w);
+  const f=el('iframe','',body);
+  f.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';f.allowFullscreen=true;
+  f.referrerPolicy='strict-origin-when-cross-origin';
+  f.src='https://www.youtube.com/embed/'+encodeURIComponent(id)+'?playsinline=1&rel=0';
+  w.link.href='https://www.youtube.com/watch?v='+encodeURIComponent(id);
+}
 </script></body></html>
