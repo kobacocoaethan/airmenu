@@ -150,7 +150,7 @@ function createGesture(){
       const folded=d(p[8],p[0])<d(p[5],p[0])*1.2;
       const grip=!scroll&&folded&&[8,12,16,20].every(i=>ext(i)<0.9);
       if(!scroll){pinch=!grip&&ratio<0.33&&[12,16,20].filter(i=>ext(i)>1.05).length>=2?pinch+1:0;scroll=pinch>=2}
-      else if(ratio>0.48){scroll=false;pinch=0}
+      else if(ratio>0.48||(ratio>0.4&&ext(8)>1.1&&[12,16,20].every(i=>ext(i)<1.05))){scroll=false;pinch=0}
       // 4本中3本が伸びていれば手のひら。0.2秒までの判定抜けは無視する
       const palm=!scroll&&[8,12,16,20].filter(i=>ext(i)>1.05).length>=3;
       if(palm){palmAt??=t;palmSeen=t}else if(t-palmSeen>200)palmAt=null;
@@ -169,7 +169,7 @@ function createGesture(){
       // カーソルは人差し指の指先。小さな揺れは強く抑え、大きな動きは素早く追う
       if(!cur)cur={x:p[8].x,y:p[8].y};
       else{const a=Math.max(0.18,Math.min(0.75,d(p[8],cur)/70));cur={x:cur.x+(p[8].x-cur.x)*a,y:cur.y+(p[8].y-cur.y)*a}}
-      return {swipe,scroll,curled,palm,follow:palm,cursor:cur,
+      return {swipe,scroll,firm:ratio<0.4,curled,palm,follow:palm,cursor:cur,
         openPalm:palm&&t-palmAt>=300,fist:fistAt!==null&&t-fistAt>=700};
     }
   };
@@ -338,7 +338,7 @@ function scrollDrag(y,t){
 }
 function scrollEnd(){
   if(!wheel?.drag)return;
-  wheel.drag=null;if(Math.abs(wheel.vel)<220)wheel.vel=0;
+  wheel.drag=null;if(Math.abs(wheel.vel)<450)wheel.vel=0; // 素早く払った時だけ慣性
 }
 const gesture=createGesture();let hover=null,aim=null;
 const isOpen=()=>$('menu').style.display==='flex';
@@ -478,7 +478,10 @@ function onHand(points,t,world){
     if(r.follow){wheel.tx=anchor.x;wheel.ty=anchor.y}
     if(t-openedAt>800)pullMenu(r.curled,anchor.y,t);
   }
-  if(r.scroll&&t-openedAt>800)scrollDrag(r.cursor.y,t);else scrollEnd();
+  if(r.scroll&&t-openedAt>800){
+    if(r.firm)scrollDrag(points[5].y,t);
+    else if(wheel?.drag)wheel.drag={y:points[5].y,t}; // 離しかけは動かさない
+  }else scrollEnd();
   // 手のひら全開(追従中)・スクロール中・握っている間はゲージを進めない
   dwell.update(t,r.cursor,t-openedAt>800&&isOpen()&&!!wheel&&!wheel.out&&!r.palm&&!r.scroll&&!r.curled&&Math.abs(wheel.vel)<30);
   setHover(dwell.target);
