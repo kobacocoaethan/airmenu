@@ -137,7 +137,7 @@ function createSwiper(){
   };
 }
 function createGesture(){
-  const sw=createSwiper();let palmAt=null,fistAt=null,pinch=0,scroll=false,cur=null;
+  const sw=createSwiper();let palmSeen=0,palmAt=null,fistAt=null,pinch=0,scroll=false,cur=null;
   return {
     reset(){sw.reset();palmAt=fistAt=cur=null;pinch=0;scroll=false},
     update(p,t,h,w,open,world){
@@ -147,12 +147,13 @@ function createGesture(){
       // つまむとスクロール(2コマで開始、少し離せば終了)
       if(!scroll){pinch=ratio<0.33?pinch+1:0;scroll=pinch>=2}
       else if(ratio>0.48){scroll=false;pinch=0}
-      const palm=!scroll&&ratio>0.5&&[8,12,16,20].every(i=>ext(i)>1.1);
-      palmAt=palm?palmAt??t:null;
+      // 4本中3本が伸びていれば手のひら。0.2秒までの判定抜けは無視する
+      const palm=!scroll&&[8,12,16,20].filter(i=>ext(i)>1.05).length>=3;
+      if(palm){palmAt??=t;palmSeen=t}else if(t-palmSeen>200)palmAt=null;
       const curled=!scroll&&ratio>0.45&&[8,12,16,20].every(i=>ext(i)<0.95);
       fistAt=curled?fistAt??t:null;
       // 人差し指だけのスワイプ: 閉じている時は開く、開いている時は斜め振り下ろしだけ
-      const point=!scroll&&ext(8)>1.1&&ext(12)<1.05;
+      const point=!scroll&&(open?ext(8)>1.1&&ext(12)<1.05:ext(8)>1.05);
       let swipe=null;
       if(point)swipe=sw.push(p[8].x,p[8].y,t,w,h,open);else sw.reset();
       if(open&&swipe&&swipe.dir!=='diag')swipe=null;
@@ -160,7 +161,7 @@ function createGesture(){
       if(!cur)cur={x:p[8].x,y:p[8].y};
       else{const a=Math.max(0.18,Math.min(0.75,d(p[8],cur)/70));cur={x:cur.x+(p[8].x-cur.x)*a,y:cur.y+(p[8].y-cur.y)*a}}
       return {swipe,scroll,curled,palm,follow:palm,cursor:cur,
-        openPalm:palmAt!==null&&t-palmAt>=350,fist:fistAt!==null&&t-fistAt>=700};
+        openPalm:palm&&t-palmAt>=300,fist:fistAt!==null&&t-fistAt>=700};
     }
   };
 }
