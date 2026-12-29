@@ -152,6 +152,10 @@ body,button,.page{font-family:"SAO UI","Hiragino Sans","Yu Gothic",sans-serif}
 .win .ctls{display:flex;gap:6px;padding:0 4px}
 .win .ctl{flex:1;min-width:0;height:46px;padding:0;border:1px solid #77797d;background:#eeeff1;color:#333639;font-size:15px}
 .win .ctl.hover{border-color:#f29a1f}
+.win .stage{position:relative;flex:none}
+.win .stage iframe{display:block}
+.win .hot{position:absolute;left:50%;top:50%;width:76px;height:76px;translate:-50% -50%;border-radius:50%;padding:0;background:transparent;border:1px solid #ffffff55;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:none}
+.win .hot.hover{border-color:#f29a1f}
 </style></head><body>
 <video id="video" playsinline muted></video>
 <canvas id="fx"></canvas><div id="menu"></div><button id="lock" hidden>SPACE LOCK: ON</button><button id="swap" hidden>REAR CAMERA</button><div id="cursor"></div>
@@ -428,6 +432,8 @@ function createDwell(){
   // 指先にいちばん近いボタン(少し外でも吸い付く)
   const near=c=>{
     const hit=document.elementFromPoint(c.x,c.y);
+    const hot=hit?.closest('.win .stage')?.querySelector('.hot');
+    if(hot){const r=hot.getBoundingClientRect();if(c.x>r.left&&c.x<r.right&&c.y>r.top&&c.y<r.bottom)return hot}
     if(hit?.closest('.win,#dock'))return hit.closest('.win button,.win a,#dock button');
     let best=null,min=1e9;
     for(const b of document.querySelectorAll('#menu button')){
@@ -520,6 +526,7 @@ function onHand(points,t,world){
   }
   lost=null;
   const r=gesture.update(points,t,innerHeight,innerWidth,isOpen(),world),anchor=points[9];
+  lastTip={x:r.cursor.x,y:r.cursor.y};
   cur.style.display='block';cur.style.left=r.cursor.x+'px';cur.style.top=r.cursor.y+'px';
   cur.classList.toggle('scrolling',r.scroll);
   if(!isOpen()){
@@ -683,6 +690,8 @@ addEventListener('pointermove',e=>{if(e.buttons&&wheel&&e.target.closest?.('#men
 addEventListener('pointerup',scrollEnd);addEventListener('pointercancel',scrollEnd);
 // ===== マルチウィンドウ =====
 const wins=[],LIMIT=3;
+let lastTip=null; // 最後に指していた位置(手のカーソルか、タッチした所)
+addEventListener('pointerdown',e=>{lastTip={x:e.clientX,y:e.clientY}},true);
 let zTop=10,winId=0,winGrab=null;
 const el=(tag,cls,parent,text)=>{const e=document.createElement(tag);e.className=cls;if(text)e.textContent=text;parent?.append(e);return e};
 const layer=el('div','',document.body);layer.id='wins';
@@ -722,13 +731,14 @@ function minimize(w){
   const b=el('button','',dock,w.title);
   b.onclick=()=>{
     if(shown().length>=LIMIT)return void($('info').textContent='Up to 3 windows. Close or minimize one');
-    b.remove();w.min=false;w.pos.hidden=false;focusWin(w);appear(w);
+    w.from=lastTip;b.remove();w.min=false;w.pos.hidden=false;focusWin(w);appear(w);
   };
 }
 function closeWin(w){rec?.abort();w.pos.remove();wins.splice(wins.indexOf(w),1)}
 // 中央の円から、ウィンドウの定位置へ広がる
 function appear(w){
-  const dx=innerWidth/2-w.x,dy=innerHeight/2-w.y;
+  const from=w.from||{x:innerWidth/2,y:innerHeight/2},dx=from.x-w.x,dy=from.y-w.y;
+  spark(from.x,from.y);
   w.box.animate([{transform:`translate(${dx}px,${dy}px) scale(.04)`,borderRadius:'50%',opacity:0},{opacity:1,borderRadius:'50%',offset:.3},{transform:'none',borderRadius:'0',opacity:1}],{duration:460,easing:EASE});
 }
 function createWindow(kind){
@@ -766,6 +776,11 @@ function createWindow(kind){
     const mode=dirs?'size':e.target.closest('.bar')?'move':null;
     if(mode){e.preventDefault();startGrab(w,mode,e.clientX,e.clientY,'touch',dirs)}
   });
+  // 指先を覆わない側に置く(指が下半分なら上、上半分なら下)
+  w.from=lastTip||{x:W/2,y:H/2};
+  const tip=w.from,up=tip.y-w.h/2-36,down=tip.y+w.h/2+36;
+  w.x=lim(tip.x,w.w/2+8,W-w.w/2-8);
+  w.y=lim(tip.y>H/2?up:down,w.h/2+44,Math.max(w.h/2+44,H-w.h/2-16));
   focusWin(w);placeWin(w);appear(w);
 }
 function startGrab(w,mode,x,y,by,dirs){focusWin(w);winGrab={w,mode,x,y,by,dirs,ox:w.x,oy:w.y,ow:w.w,oh:w.h,px:w.px,py:w.py,st:w.body.scrollTop}}
@@ -811,7 +826,7 @@ function winPinch(p,pinch,firm){
 function placeWin(w){
   const s=w.pos.style,W=innerWidth,H=innerHeight;
   s.width=w.w+'px';s.height=w.h+'px';
-  if(!locked()||w.playing){w.q0=null;s.visibility='';s.transform=`translate(${w.x-w.w/2}px,${w.y-w.h/2}px)`;return}
+  if(!locked()){w.q0=null;s.visibility='';s.transform=`translate(${w.x-w.w/2}px,${w.y-w.h/2}px)`;return}
   w.q0??=qNow;
   const [x,y,z,r]=qMul([-qNow[0],-qNow[1],-qNow[2],qNow[3]],w.q0);
   const a=1-2*(y*y+z*z),b=2*(x*y-z*r),c=2*(x*z+y*r),d=2*(x*y+z*r),e=1-2*(x*x+z*z),f=2*(y*z-x*r),g=2*(x*z-y*r),h=2*(y*z+x*r),i=1-2*(x*x+y*y);
@@ -955,7 +970,7 @@ function list(w){
 // 手で押せる再生ボタン。プレーヤーへは公式の命令(postMessage)を送る
 const YT='https://www.youtube.com';
 function controls(w,f){
-  const row=el('div','ctls',w.body),state={time:0,playing:false,muted:false};
+  const row=el('div','ctls',w.body),state={time:0,playing:false,muted:false,started:false};
   const send=(func,...args)=>f.contentWindow?.postMessage(JSON.stringify({event:'command',func,args}),YT);
   const hello=()=>f.contentWindow?.postMessage(JSON.stringify({event:'listening',id:w.id}),YT);
   f.addEventListener('load',()=>{hello();setTimeout(hello,800)});
@@ -964,33 +979,45 @@ function controls(w,f){
   const main=button('▶',e=>{
     if(state.playing)return send('pauseVideo');
     // 手の操作は「画面タップ」扱いにならないため、iPhoneでは消音でないと再生を始められない
-    if(!e.isTrusted){send('mute');state.muted=true;sound.textContent='🔇'}
+    if(!e.isTrusted&&!state.started){send('mute');state.muted=true;sound.textContent='🔇'}
     send('playVideo');
   });
   button('-10',()=>send('seekTo',Math.max(0,state.time-10),true));
   button('+10',()=>send('seekTo',state.time+10,true));
-  const sound=button('🔊',()=>{state.muted=!state.muted;send(state.muted?'mute':'unMute');sound.textContent=state.muted?'🔇':'🔊'});
+  const sound=button('🔊',()=>{
+    const off=!state.muted;
+    send(off?'mute':'unMute');if(!off)send('setVolume',100);
+    state.muted=off;sound.textContent=off?'🔇':'🔊';
+    hint.textContent='';
+    if(!off)setTimeout(()=>{if(state.muted||!state.playing)hint.textContent='iPhone blocked the sound. Tap the speaker icon inside the video'},900);
+  });
+  const hint=el('small','hint',w.body);
   const onMessage=e=>{
     if(!f.isConnected)return removeEventListener('message',onMessage);
     if(e.origin!==YT||e.source!==f.contentWindow)return;
     let info;try{info=JSON.parse(e.data).info}catch(x){return}
     if(!info)return;
     if(info.currentTime!==undefined)state.time=info.currentTime;
-    if(info.playerState!==undefined){state.playing=info.playerState===1;main.textContent=state.playing?'❚❚':'▶'}
+    if(info.playerState!==undefined){state.playing=info.playerState===1;state.started||=state.playing;main.textContent=state.playing?'❚❚':'▶'}
     if(info.muted!==undefined){state.muted=info.muted;sound.textContent=info.muted?'🔇':'🔊'}
   };
   addEventListener('message',onMessage);
 }
+function centerZone(w,f){
+  const stage=el('div','stage');f.replaceWith(stage);stage.append(f);
+  const hot=el('button','hot',stage);hot.ariaLabel='Play or pause';
+  hot.onclick=()=>w.body.querySelectorAll('.ctl')[1].onclick({isTrusted:false});
+}
 function play(w,id){
   const body=w.body;body.innerHTML='';w.box.classList.remove('list');
   w.playing=true;w.box.classList.add('playing');setZoom(w,1);
-  w.w=Math.min(innerWidth-16,480);w.h=370;w.x=innerWidth/2;w.y=Math.max(220,Math.min(w.y,innerHeight-240));
+  w.w=Math.min(innerWidth-16,480);w.h=370;
   const f=el('iframe','',body);
   f.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';f.allowFullscreen=true;
   f.referrerPolicy='strict-origin-when-cross-origin';
   f.src='https://www.youtube.com/embed/'+encodeURIComponent(id)+'?enablejsapi=1&playsinline=1&rel=0&origin='+encodeURIComponent(location.origin);
   w.link.href='https://www.youtube.com/watch?v='+encodeURIComponent(id);
-  controls(w,f);
+  controls(w,f);centerZone(w,f);
   const out=el('a','go',body,'Not playing? Open in YouTube ↗');out.href=w.link.href;out.target='_blank';out.rel='noopener noreferrer';
 }
 </script></body></html>
