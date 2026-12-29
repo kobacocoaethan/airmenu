@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>Air Menu</title>
 <meta name="claude:search" content="カメラに映る手でファンタジーRPG風のホログラムメニューを操作するページ。手の骨格を緑の線と赤い点で表示し、認識できない環境では動きを緑の点で示します。">
@@ -145,6 +146,12 @@ body,button,.page{font-family:"SAO UI","Hiragino Sans","Yu Gothic",sans-serif}
 .win .video img{width:80px;height:60px;object-fit:cover}
 .win .video.hover{border-color:#f29a1f}
 .win .body form{display:flex;gap:6px;padding:0 8px}
+.win.playing .voice,.win.playing>form,.win.playing .shield{display:none}
+.win.playing .body{overflow:hidden}
+.win.playing iframe{flex:none;width:100%;height:210px}
+.win .ctls{display:flex;gap:6px;padding:0 4px}
+.win .ctl{flex:1;min-width:0;height:46px;padding:0;border:1px solid #77797d;background:#eeeff1;color:#333639;font-size:15px}
+.win .ctl.hover{border-color:#f29a1f}
 </style></head><body>
 <video id="video" playsinline muted></video>
 <canvas id="fx"></canvas><div id="menu"></div><button id="lock" hidden>SPACE LOCK: ON</button><button id="swap" hidden>REAR CAMERA</button><div id="cursor"></div>
@@ -804,7 +811,7 @@ function winPinch(p,pinch,firm){
 function placeWin(w){
   const s=w.pos.style,W=innerWidth,H=innerHeight;
   s.width=w.w+'px';s.height=w.h+'px';
-  if(!locked()){w.q0=null;s.visibility='';s.transform=`translate(${w.x-w.w/2}px,${w.y-w.h/2}px)`;return}
+  if(!locked()||w.playing){w.q0=null;s.visibility='';s.transform=`translate(${w.x-w.w/2}px,${w.y-w.h/2}px)`;return}
   w.q0??=qNow;
   const [x,y,z,r]=qMul([-qNow[0],-qNow[1],-qNow[2],qNow[3]],w.q0);
   const a=1-2*(y*y+z*z),b=2*(x*y-z*r),c=2*(x*z+y*r),d=2*(x*y+z*r),e=1-2*(x*x+z*z),f=2*(y*z-x*r),g=2*(x*z-y*r),h=2*(y*z+x*r),i=1-2*(x*x+y*y);
@@ -934,6 +941,7 @@ async function ytSearch(w,q){
   }catch(e){body.innerHTML='';el('p','note',body,'Network error. Try again')}
 }
 function list(w){
+  w.playing=false;w.box.classList.remove('playing');
   const body=w.body,doc=new DOMParser();body.innerHTML='';body.scrollTop=0;w.box.classList.add('list');
   if(!w.results.length)el('p','note',body,'No videos found');
   for(const item of w.results){
@@ -944,13 +952,45 @@ function list(w){
     b.onclick=()=>play(w,item.id.videoId);
   }
 }
+// 手で押せる再生ボタン。プレーヤーへは公式の命令(postMessage)を送る
+const YT='https://www.youtube.com';
+function controls(w,f){
+  const row=el('div','ctls',w.body),state={time:0,playing:false,muted:false};
+  const send=(func,...args)=>f.contentWindow?.postMessage(JSON.stringify({event:'command',func,args}),YT);
+  const hello=()=>f.contentWindow?.postMessage(JSON.stringify({event:'listening',id:w.id}),YT);
+  f.addEventListener('load',()=>{hello();setTimeout(hello,800)});
+  const button=(label,act,cls='ctl')=>{const b=el('button',cls,row,label);b.onclick=e=>act(e,b);return b};
+  button('←',()=>list(w),'ctl go');
+  const main=button('▶',e=>{
+    if(state.playing)return send('pauseVideo');
+    // 手の操作は「画面タップ」扱いにならないため、iPhoneでは消音でないと再生を始められない
+    if(!e.isTrusted){send('mute');state.muted=true;sound.textContent='🔇'}
+    send('playVideo');
+  });
+  button('-10',()=>send('seekTo',Math.max(0,state.time-10),true));
+  button('+10',()=>send('seekTo',state.time+10,true));
+  const sound=button('🔊',()=>{state.muted=!state.muted;send(state.muted?'mute':'unMute');sound.textContent=state.muted?'🔇':'🔊'});
+  const onMessage=e=>{
+    if(!f.isConnected)return removeEventListener('message',onMessage);
+    if(e.origin!==YT||e.source!==f.contentWindow)return;
+    let info;try{info=JSON.parse(e.data).info}catch(x){return}
+    if(!info)return;
+    if(info.currentTime!==undefined)state.time=info.currentTime;
+    if(info.playerState!==undefined){state.playing=info.playerState===1;main.textContent=state.playing?'❚❚':'▶'}
+    if(info.muted!==undefined){state.muted=info.muted;sound.textContent=info.muted?'🔇':'🔊'}
+  };
+  addEventListener('message',onMessage);
+}
 function play(w,id){
   const body=w.body;body.innerHTML='';w.box.classList.remove('list');
-  const back=el('button','go',body,'← Results');back.onclick=()=>list(w);
+  w.playing=true;w.box.classList.add('playing');setZoom(w,1);
+  w.w=Math.min(innerWidth-16,480);w.h=370;w.x=innerWidth/2;w.y=Math.max(220,Math.min(w.y,innerHeight-240));
   const f=el('iframe','',body);
   f.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';f.allowFullscreen=true;
   f.referrerPolicy='strict-origin-when-cross-origin';
-  f.src='https://www.youtube.com/embed/'+encodeURIComponent(id)+'?playsinline=1&rel=0';
+  f.src='https://www.youtube.com/embed/'+encodeURIComponent(id)+'?enablejsapi=1&playsinline=1&rel=0&origin='+encodeURIComponent(location.origin);
   w.link.href='https://www.youtube.com/watch?v='+encodeURIComponent(id);
+  controls(w,f);
+  const out=el('a','go',body,'Not playing? Open in YouTube ↗');out.href=w.link.href;out.target='_blank';out.rel='noopener noreferrer';
 }
 </script></body></html>
