@@ -980,26 +980,36 @@ function list(w){
 // 手で押せる再生ボタン。プレーヤーへは公式の命令(postMessage)を送る
 const YT='https://www.youtube.com';
 function controls(w,f){
-  const row=el('div','ctls',w.body),state={time:0,playing:false,muted:false,started:false};
+  const row=el('div','ctls',w.body),state={time:0,playing:false,muted:false,started:false,code:-1,blocked:false};
   const send=(func,...args)=>f.contentWindow?.postMessage(JSON.stringify({event:'command',func,args}),YT);
   const hello=()=>f.contentWindow?.postMessage(JSON.stringify({event:'listening',id:w.id}),YT);
   f.addEventListener('load',()=>{hello();setTimeout(hello,800)});
+  const stopped=()=>state.code!==1&&state.code!==3; // 3は読み込み中
+  let check;
+  const resume=()=>{send('mute');send('playVideo');state.muted=true;sound.textContent='🔇'};
+  const watch=(msg)=>{
+    clearTimeout(check);
+    check=setTimeout(()=>{if(!f.isConnected||!stopped())return;resume();if(msg){state.blocked=true;hint.textContent=msg}},900);
+  };
   const button=(label,act,cls='ctl')=>{const b=el('button',cls,row,label);b.onclick=e=>act(e,b);return b};
   button('←',()=>list(w),'ctl go');
   const main=button('▶',e=>{
+    clearTimeout(check);
     if(state.playing)return send('pauseVideo');
     // 手の操作は「画面タップ」扱いにならないため、iPhoneでは消音でないと再生を始められない
     if(!e.isTrusted&&!state.started){send('mute');state.muted=true;sound.textContent='🔇'}
-    send('playVideo');
+    send('playVideo');watch();
   });
   button('-10',()=>send('seekTo',Math.max(0,state.time-10),true));
   button('+10',()=>send('seekTo',state.time+10,true));
+  const BLOCKED='iPhone blocked the sound. Tap the speaker icon inside the video';
   const sound=button('🔊',()=>{
-    const off=!state.muted;
-    send(off?'mute':'unMute');if(!off)send('setVolume',100);
-    state.muted=off;sound.textContent=off?'🔇':'🔊';
-    hint.textContent='';
-    if(!off)setTimeout(()=>{if(state.muted||!state.playing)hint.textContent='iPhone blocked the sound. Tap the speaker icon inside the video'},900);
+    clearTimeout(check);
+    if(!state.muted){send('mute');state.muted=true;sound.textContent='🔇';hint.textContent='';return}
+    if(state.blocked){hint.textContent=BLOCKED;return} // 一度拒否されたら、動画を止めないために試さない
+    const wasPlaying=state.playing;
+    send('unMute');send('setVolume',100);state.muted=false;sound.textContent='🔊';hint.textContent='';
+    if(wasPlaying)watch(BLOCKED);
   });
   const hint=el('small','hint',w.body);
   const onMessage=e=>{
@@ -1008,7 +1018,7 @@ function controls(w,f){
     let info;try{info=JSON.parse(e.data).info}catch(x){return}
     if(!info)return;
     if(info.currentTime!==undefined)state.time=info.currentTime;
-    if(info.playerState!==undefined){state.playing=info.playerState===1;state.started||=state.playing;main.textContent=state.playing?'❚❚':'▶'}
+    if(info.playerState!==undefined){state.code=info.playerState;state.playing=info.playerState===1;state.started||=state.playing;main.textContent=state.playing?'❚❚':'▶'}
     if(info.muted!==undefined){state.muted=info.muted;sound.textContent=info.muted?'🔇':'🔊'}
   };
   addEventListener('message',onMessage);
