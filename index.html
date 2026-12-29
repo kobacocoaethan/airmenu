@@ -105,6 +105,27 @@ body,button,.page{font-family:"SAO UI","Hiragino Sans","Yu Gothic",sans-serif}
 .dwell .head{fill:#fff;stroke:#f29a1f}
 #menu.fall{transform:translateY(100vh)!important;transition:transform .35s ease-in,opacity .35s ease-in!important}
 .spark{position:fixed;width:30px;height:30px;border-radius:50%;translate:-50% -50%;pointer-events:none;border:1px solid #fff;box-shadow:0 0 12px 4px #f29a1f99}
+#wins,#dock{position:fixed;pointer-events:none}
+#wins{inset:0;z-index:10}
+#menu{z-index:100}#fx{z-index:150}#swap,#lock,#start{z-index:120}.dwell,.spark{z-index:200}#cursor{z-index:210}
+.winpos{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:auto}
+.winpos[hidden]{display:none}
+.win{display:flex;flex-direction:column;width:100%;height:100%;position:relative;color:#333639;background:#e6e7e9d9;border:1px solid #ffffffaa;box-shadow:0 8px 28px #0004,0 0 10px #ffffff55}
+.win.active{border-color:#f29a1f;box-shadow:0 8px 28px #0004,0 0 14px #f29a1f88}
+.win .bar{display:flex;align-items:center;gap:6px;padding:6px 8px;touch-action:none;-webkit-user-select:none;user-select:none;font-size:12px}
+.win .bar span{flex:1}
+.win .bar button,.win .bar a{width:32px;height:32px;min-height:0;padding:0;border-radius:50%;border:1px solid #77797d;display:grid;place-items:center;color:inherit;text-decoration:none;font-size:15px;background:#eeeff1}
+.win button.hover,#dock button.hover{border-color:#f29a1f}
+.win form{display:flex;gap:6px;padding:0 8px 6px}
+.win input{flex:1;min-width:0;font-size:16px;padding:4px 8px;border:1px solid #9a9ca0;border-radius:0}
+.win form button{padding:4px 12px}
+.win .body{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 8px 16px}
+.win iframe{flex:1;width:100%;border:0;background:#fff}
+.win .note{margin:auto;padding:12px;text-align:center;font-size:12px}
+.win .hint{font-size:10px;color:#66696d;margin-right:24px}
+.win .grip{position:absolute;right:0;bottom:0;width:34px;height:34px;touch-action:none;background:linear-gradient(135deg,transparent 60%,#55585c 60% 64%,transparent 64% 74%,#55585c 74% 78%,transparent 78%)}
+#dock{z-index:110;left:0;right:0;bottom:calc(108px + env(safe-area-inset-bottom,0px));display:flex;justify-content:center;gap:8px}
+#dock button{pointer-events:auto;padding:10px 12px}
 </style></head><body>
 <video id="video" playsinline muted></video>
 <canvas id="fx"></canvas><div id="menu"></div><button id="lock" hidden>SPACE LOCK: ON</button><button id="swap" hidden>REAR CAMERA</button><div id="cursor"></div>
@@ -183,11 +204,11 @@ function toScreen(pt,vw,vh,W,H,mirror=true){
 /*END*/
 
 // メニューの中身(ここを書き換えれば自分用にできる)
-const MENU={STATUS:['PROFILE','LEVEL','STATS'],MESSAGES:['FRIENDS','MESSAGES','ALERTS'],MAP:['LOCATION','TARGET','NEARBY'],ITEMS:['INVENTORY','EQUIP','DETAILS'],SETTINGS:['GRAPHICS','SOUND','CONTROLS']};
+const MENU={STATUS:['PROFILE','LEVEL','STATS'],MESSAGES:['FRIENDS','MESSAGES','ALERTS'],MAP:['LOCATION','TARGET','NEARBY'],ITEMS:['INVENTORY','EQUIP','DETAILS'],SETTINGS:['GRAPHICS','SOUND','CONTROLS'],WINDOWS:['YOUTUBE','GOOGLE','URL']};
 const $=id=>document.getElementById(id);
-const ICON={STATUS:'M12 4a4 4 0 110 8 4 4 0 010-8M4 21c1-9 15-9 16 0',MESSAGES:'M3 6h18v12H3zl9 7 9-7',MAP:'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',ITEMS:'M5 8h14l1 13H4zM9 8V5h6v3',SETTINGS:'M4 7h16M4 17h16M9 4v6M15 14v6'};
+const ICON={WINDOWS:'M3 5h18v14H3zM3 9h18',STATUS:'M12 4a4 4 0 110 8 4 4 0 010-8M4 21c1-9 15-9 16 0',MESSAGES:'M3 6h18v12H3zl9 7 9-7',MAP:'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',ITEMS:'M5 8h14l1 13H4zM9 8V5h6v3',SETTINGS:'M4 7h16M4 17h16M9 4v6M15 14v6'};
 // 自分のアイコン画像を使う場合は '' の中にファイル名を書く
-const MY_ICONS={STATUS:'',MESSAGES:'',MAP:'',ITEMS:'',SETTINGS:''};
+const MY_ICONS={WINDOWS:'',STATUS:'',MESSAGES:'',MAP:'',ITEMS:'',SETTINGS:''};
 const icon=n=>MY_ICONS[n]?'<img src="'+MY_ICONS[n]+'" alt="" width="30" height="30">':'<svg viewBox="0 0 24 24"><path d="'+(ICON[n]||'M12 3l9 9-9 9-9-9z')+'"/></svg>';
 // 手の骨格(緑の線と赤い点)
 const BONES=[[0,1,2,3,4],[0,5,6,7,8],[5,9,10,11,12],[9,13,14,15,16],[13,17,18,19,20],[0,17]];
@@ -210,7 +231,7 @@ function beep(f){
   g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.15);
   o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.15);
 }
-const DESC={STATUS:'Profile, level and stats',MESSAGES:'Friends, messages and alerts',MAP:'Location, target and nearby',ITEMS:'Inventory and equipment',SETTINGS:'Graphics, sound and controls'};
+const DESC={WINDOWS:'Open a new window',STATUS:'Profile, level and stats',MESSAGES:'Friends, messages and alerts',MAP:'Location, target and nearby',ITEMS:'Inventory and equipment',SETTINGS:'Graphics, sound and controls'};
 const EASE='cubic-bezier(.22,.8,.24,1)',ROW=80,MAX=(Object.keys(MENU).length-3)*ROW,GAP=170,R=88;
 let hand='right',wheel=null,sub=null,falling,raf,canOpen=true;
 function make(cls,parent,tag='div'){const e=document.createElement(tag);e.className=cls;parent.append(e);return e}
@@ -296,6 +317,7 @@ function openSub(i,name){
     b.animate([{transform:b.dataset.from+' rotate(-60deg)',opacity:0},{transform:'none',opacity:1}],{duration:380,delay:240+k*70,easing:EASE,fill:'backwards'});
     b.onclick=()=>{
       sub.buttons.forEach(o=>o.classList.toggle('on',o===b));beep(990);ripple(cx+x,y);
+      if(name==='WINDOWS'){createWindow(item);return dismiss()}
       if(item==='SOUND')sound=!sound;
       show(item,item==='SOUND'?'Sound is '+(sound?'on':'off'):item+' selected');
     };
@@ -380,8 +402,10 @@ function createDwell(){
   // 指先にいちばん近いボタン(少し外でも吸い付く)
   const near=c=>{
     let best=null,min=1e9;
-    for(const b of document.querySelectorAll('#menu button')){
+    for(const b of document.querySelectorAll('#menu button,.win button,#dock button')){
       if(getComputedStyle(b).pointerEvents==='none')continue;
+      const over=document.elementFromPoint(c.x,c.y)?.closest('.win'),own=b.closest('.win');
+      if(own&&over&&own!==over)continue; // 重なって隠れたボタンは押さない
       const r=b.getBoundingClientRect(),gap=Math.hypot(c.x-r.x-r.width/2,c.y-r.y-r.height/2)-Math.max(r.width,r.height)/2;
       const limit=b===target?DWELL.reach+14:DWELL.reach;
       if(gap<limit&&gap<min){best=b;min=gap}
@@ -459,7 +483,7 @@ let lost=null;
 function onHand(points,t,world){
   const cur=$('cursor');drawHand(points);
   if(!points){
-    cur.style.display='none';scrollEnd();
+    cur.style.display='none';scrollEnd();winEnd();wasPinch=false;
     if(grab&&t-grab.seen>200)endPull();
     lost??=t;
     if(t-lost>200){dwell.reset();setHover(null)}
@@ -478,12 +502,13 @@ function onHand(points,t,world){
     if(r.follow){wheel.tx=anchor.x;wheel.ty=anchor.y}
     if(t-openedAt>800)pullMenu(r.curled,anchor.y,t);
   }
-  if(r.scroll&&t-openedAt>800){
+  if(winPinch(points,r.scroll,r.firm))scrollEnd();
+  else if(r.scroll&&t-openedAt>800){
     if(r.firm)scrollDrag(points[5].y,t);
     else if(wheel?.drag)wheel.drag={y:points[5].y,t}; // 離しかけは動かさない
   }else scrollEnd();
   // 手のひら全開(追従中)・スクロール中・握っている間はゲージを進めない
-  dwell.update(t,r.cursor,t-openedAt>800&&isOpen()&&!!wheel&&!wheel.out&&!r.palm&&!r.scroll&&!r.curled&&Math.abs(wheel.vel)<30);
+  dwell.update(t,r.cursor,t-openedAt>800&&(wheel?!wheel.out&&Math.abs(wheel.vel)<30:wins.length>0)&&!r.palm&&!r.scroll&&!r.curled);
   setHover(dwell.target);
   fingertip={x:points[8].x,y:points[8].y};
   if(r.swipe){dwell.reset();const was=isOpen();onSwipe(r.swipe);if(!was&&isOpen())openedAt=t}
@@ -627,4 +652,117 @@ $('lock').onclick=()=>{
 };
 addEventListener('pointermove',e=>{if(e.buttons&&wheel&&e.target.closest?.('#menu'))scrollDrag(e.clientY,performance.now())});
 addEventListener('pointerup',scrollEnd);addEventListener('pointercancel',scrollEnd);
+// ===== マルチウィンドウ =====
+const wins=[],LIMIT=3;
+let zTop=10,winId=0,winGrab=null;
+const el=(tag,cls,parent,text)=>{const e=document.createElement(tag);e.className=cls;if(text)e.textContent=text;parent?.append(e);return e};
+const layer=el('div','',document.body);layer.id='wins';
+const dock=el('div','',document.body);dock.id='dock';
+function toUrl(v){
+  try{
+    const u=new URL(/^https?:\/\//i.test(v)?v:'https://'+v);
+    return u.hostname.includes('.')&&u.origin!==location.origin?u:null;
+  }catch(e){return null}
+}
+function load(w,value){
+  const u=toUrl(value.trim()),body=w.body;body.innerHTML='';
+  const fail=m=>el('p','note',body,m);
+  if(!u)return fail('Enter a valid web address');
+  w.link.href=u.href;
+  let src=u.href;
+  const host=u.hostname.replace(/^(www|m)\./,'');
+  if(host==='youtu.be'||host==='youtube.com'){
+    const id=host==='youtu.be'?u.pathname.slice(1):u.searchParams.get('v')||u.pathname.match(/\/(shorts|embed|live)\/([\w-]+)/)?.[2];
+    if(!/^[\w-]{11}$/.test(id||''))return fail('Paste a link to one video, or tap ↗');
+    src='https://www.youtube.com/embed/'+id+'?playsinline=1';
+  }else if(/^google\.[a-z.]+$/.test(host))return fail('Google cannot be shown inside another page. Tap ↗ to open it');
+  if(u.protocol!=='https:')return fail('Only https pages can be shown here. Tap ↗');
+  const f=el('iframe','',body);
+  f.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms allow-popups allow-presentation');
+  f.allow='autoplay; encrypted-media; picture-in-picture; fullscreen';
+  f.referrerPolicy='strict-origin-when-cross-origin';f.src=src;
+  el('small','hint',body,'Blank or refused? Tap ↗');
+}
+function focusWin(w){
+  w.pos.style.zIndex=++zTop;
+  wins.forEach(o=>o.box.classList.toggle('active',o===w));
+}
+const shown=()=>wins.filter(w=>!w.min);
+function minimize(w){
+  w.min=true;w.pos.hidden=true;
+  const b=el('button','',dock,w.title);
+  b.onclick=()=>{
+    if(shown().length>=LIMIT)return void($('info').textContent='Up to 3 windows. Close or minimize one');
+    b.remove();w.min=false;w.pos.hidden=false;focusWin(w);appear(w);
+  };
+}
+function closeWin(w){w.pos.remove();wins.splice(wins.indexOf(w),1)}
+// 中央の円から、ウィンドウの定位置へ広がる
+function appear(w){
+  const dx=innerWidth/2-w.x,dy=innerHeight/2-w.y;
+  w.box.animate([{transform:`translate(${dx}px,${dy}px) scale(.04)`,borderRadius:'50%',opacity:0},{opacity:1,borderRadius:'50%',offset:.3},{transform:'none',borderRadius:'0',opacity:1}],{duration:460,easing:EASE});
+}
+function createWindow(kind){
+  if(shown().length>=LIMIT){$('info').textContent='Up to 3 windows. Close or minimize one';return}
+  const n=shown().length,W=innerWidth,H=innerHeight;
+  const w={id:++winId,title:kind+' '+winId,min:false,q0:null,w:Math.min(320,W-60),h:250,x:W/2+(n-1)*24,y:H*0.34+n*56};
+  w.pos=el('div','winpos',layer);w.box=el('div','win',w.pos);
+  const bar=el('div','bar',w.box);el('span','',bar,w.title);
+  w.link=el('a','',bar,'↗');w.link.target='_blank';w.link.rel='noopener noreferrer';w.link.href='https://www.google.com/';
+  const mini=el('button','',bar,'–'),close=el('button','',bar,'×');
+  mini.onclick=()=>minimize(w);close.onclick=()=>closeWin(w);
+  if(kind!=='GOOGLE'){
+    const form=el('form','',w.box),input=el('input','',form);el('button','',form,'GO');
+    input.placeholder=kind==='YOUTUBE'?'Paste a YouTube link':'https://';input.inputMode='url';input.autocapitalize='off';
+    form.onsubmit=e=>{e.preventDefault();input.blur();load(w,input.value)};
+  }
+  w.body=el('div','body',w.box);el('i','grip',w.box);
+  wins.push(w);
+  if(kind==='GOOGLE')load(w,'google.com');else el('p','note',w.body,'Tap the box above and paste a link');
+  w.box.addEventListener('pointerdown',e=>{
+    focusWin(w);
+    const mode=e.target.classList.contains('grip')?'size':e.target.closest('.bar')&&!e.target.closest('a,button')?'move':null;
+    if(mode){e.preventDefault();startGrab(w,mode,e.clientX,e.clientY,'touch')}
+  });
+  focusWin(w);placeWin(w);appear(w);
+}
+function startGrab(w,mode,x,y,by){focusWin(w);winGrab={w,mode,x,y,by,ox:w.x,oy:w.y,ow:w.w,oh:w.h}}
+function moveGrab(x,y,gain){
+  const g=winGrab,w=g.w,dx=(x-g.x)*gain,dy=(y-g.y)*gain,W=innerWidth,H=innerHeight,c=(v,a,b)=>Math.max(a,Math.min(v,b));
+  if(g.mode==='move'){w.x=c(g.ox+dx,40,W-40);w.y=c(g.oy+dy,40+w.h/2,H-80+w.h/2)}
+  else{ // 左上を固定してサイズ変更
+    w.w=c(g.ow+dx,200,W-16);w.h=c(g.oh+dy,160,H*0.7);
+    w.x=g.ox+(w.w-g.ow)/2;w.y=g.oy+(w.h-g.oh)/2;
+  }
+}
+const winEnd=()=>{winGrab=null};
+addEventListener('pointermove',e=>{if(winGrab?.by==='touch')moveGrab(e.clientX,e.clientY,1)});
+addEventListener('pointerup',winEnd);addEventListener('pointercancel',winEnd);
+// つまみ始めた場所で、移動・サイズ変更・メニューのスクロールを分ける
+let wasPinch=false,pinchWin=false;
+function winPinch(p,pinch,firm){
+  const x=(p[4].x+p[8].x)/2,y=(p[4].y+p[8].y)/2;
+  if(pinch&&!wasPinch){
+    const hit=document.elementFromPoint(x,y),box=hit?.closest('.win'),w=wins.find(o=>o.box===box);
+    pinchWin=!!w;
+    if(w){focusWin(w);const mode=hit.closest('.grip')?'size':hit.closest('.bar')?'move':null;if(mode)startGrab(w,mode,p[5].x,p[5].y,'hand')}
+  }
+  wasPinch=pinch;
+  if(pinch&&winGrab?.by==='hand'&&firm)moveGrab(p[5].x,p[5].y,1.3);
+  if(!pinch){if(winGrab?.by==='hand')winEnd();pinchWin=false}
+  return pinchWin;
+}
+// 空間固定中は、置いた向きを基準に表示する
+function placeWin(w){
+  const s=w.pos.style,W=innerWidth,H=innerHeight;
+  s.width=w.w+'px';s.height=w.h+'px';
+  if(!locked()){w.q0=null;s.visibility='';s.transform=`translate(${w.x-w.w/2}px,${w.y-w.h/2}px)`;return}
+  w.q0??=qNow;
+  const [x,y,z,r]=qMul([-qNow[0],-qNow[1],-qNow[2],qNow[3]],w.q0);
+  const a=1-2*(y*y+z*z),b=2*(x*y-z*r),c=2*(x*z+y*r),d=2*(x*y+z*r),e=1-2*(x*x+z*z),f=2*(y*z-x*r),g=2*(x*z-y*r),h=2*(y*z+x*r),i=1-2*(x*x+y*y);
+  const F=Math.max(W,H),X=w.x-W/2,Y=w.y-H/2;
+  layer.style.perspective=F+'px';s.visibility=g*X-h*Y-i*F<-0.25*F?'':'hidden';
+  s.transform=`translate3d(${W/2}px,${H/2}px,${F}px) matrix3d(${a},${-d},${g},0,${-b},${e},${-h},0,${c},${-f},${i},0,0,0,0,1) translate3d(${X}px,${Y}px,${-F}px) translate(${-w.w/2}px,${-w.h/2}px)`;
+}
+(function winLoop(now){if(now)smooth(now);wins.forEach(placeWin);requestAnimationFrame(winLoop)})();
 </script></body></html>
