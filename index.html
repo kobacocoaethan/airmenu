@@ -132,6 +132,13 @@ body,button,.page{font-family:"SAO UI","Hiragino Sans","Yu Gothic",sans-serif}
 .win .body{overflow:auto;gap:6px}
 .win .query{margin:4px 0;text-align:center;font-size:14px}
 .win .go{display:block;flex:none;text-align:center;text-decoration:none;color:#333639;font-size:13px;padding:9px;border:1px solid #77797d;background:#eeeff1}
+.win .view{flex:1;min-height:0;position:relative;overflow:hidden;display:flex;margin:0 8px 16px}
+.win .view .body{flex:1;padding:0;transform-origin:50% 50%}
+.win .shield{position:absolute;inset:0;display:none;touch-action:none;border:1px dashed #f29a1f}
+.win .viewing .shield{display:block}
+.win .bar button.on{border-color:#f29a1f;background:#f29a1f}
+.win{touch-action:none}
+.win .body a.go,.win .body button.go{margin:3px 12px;padding:12px}
 </style></head><body>
 <video id="video" playsinline muted></video>
 <canvas id="fx"></canvas><div id="menu"></div><button id="lock" hidden>SPACE LOCK: ON</button><button id="swap" hidden>REAR CAMERA</button><div id="cursor"></div>
@@ -407,8 +414,10 @@ function createDwell(){
   const reset=()=>{target=null;away=null;hide()};
   // 指先にいちばん近いボタン(少し外でも吸い付く)
   const near=c=>{
+    const hit=document.elementFromPoint(c.x,c.y);
+    if(hit?.closest('.win,#dock'))return hit.closest('.win button,.win a,#dock button');
     let best=null,min=1e9;
-    for(const b of document.querySelectorAll('#menu button,.win button,#dock button')){
+    for(const b of document.querySelectorAll('#menu button')){
       if(getComputedStyle(b).pointerEvents==='none')continue;
       const over=document.elementFromPoint(c.x,c.y)?.closest('.win'),own=b.closest('.win');
       if(own&&over&&own!==over)continue; // 重なって隠れたボタンは押さない
@@ -489,7 +498,7 @@ let lost=null;
 function onHand(points,t,world){
   const cur=$('cursor');drawHand(points);
   if(!points){
-    cur.style.display='none';scrollEnd();winEnd();wasPinch=false;
+    cur.style.display='none';scrollEnd();winEnd();zoom=null;wasPinch=false;
     if(grab&&t-grab.seen>200)endPull();
     lost??=t;
     if(t-lost>200){dwell.reset();setHover(null)}
@@ -508,13 +517,14 @@ function onHand(points,t,world){
     if(r.follow){wheel.tx=anchor.x;wheel.ty=anchor.y}
     if(t-openedAt>800)pullMenu(r.curled,anchor.y,t);
   }
+  const zooming=!r.scroll&&handZoom(points,world,t);
   if(winPinch(points,r.scroll,r.firm))scrollEnd();
   else if(r.scroll&&t-openedAt>800){
     if(r.firm)scrollDrag(points[5].y,t);
     else if(wheel?.drag)wheel.drag={y:points[5].y,t}; // 離しかけは動かさない
   }else scrollEnd();
   // 手のひら全開(追従中)・スクロール中・握っている間はゲージを進めない
-  dwell.update(t,r.cursor,t-openedAt>800&&(wheel?!wheel.out&&Math.abs(wheel.vel)<30:wins.length>0)&&!r.palm&&!r.scroll&&!r.curled);
+  dwell.update(t,r.cursor,t-openedAt>800&&(wheel?!wheel.out&&Math.abs(wheel.vel)<30:wins.length>0)&&!r.palm&&!r.scroll&&!r.curled&&!zooming);
   setHover(dwell.target);
   fingertip={x:points[8].x,y:points[8].y};
   if(r.swipe){dwell.reset();const was=isOpen();onSwipe(r.swipe);if(!was&&isOpen())openedAt=t}
@@ -723,23 +733,32 @@ function createWindow(kind){
     input.placeholder=kind==='YOUTUBE'?'Paste a YouTube link':'https://';input.inputMode='url';input.autocapitalize='off';
     form.onsubmit=e=>{e.preventDefault();input.blur();const v=input.value.trim();if(/^\S+\.\S+$/.test(v))load(w,v);else if(v)search(w,v)};
   }
-  w.body=el('div','body',w.box);el('i','grip',w.box);
+  w.z=1;w.px=w.py=0;
+  const view=el('div','view',w.box);w.body=el('div','body',view);const shield=el('div','shield',view);el('i','grip',w.box);
+  const look=el('button','',null,'🔍');bar.insertBefore(look,w.link);
+  look.onclick=()=>look.classList.toggle('on',view.classList.toggle('viewing'));
+  touchView(w,shield);
   wins.push(w);
   el('p','note',w.body,'Tap SPEAK and say what to search');
   w.box.addEventListener('pointerdown',e=>{
     focusWin(w);
-    const mode=e.target.classList.contains('grip')?'size':e.target.closest('.bar')&&!e.target.closest('a,button')?'move':null;
-    if(mode){e.preventDefault();startGrab(w,mode,e.clientX,e.clientY,'touch')}
+    if(e.target.closest('a,button,input'))return;
+    const dirs=e.target.classList.contains('grip')?[1,1]:edgeAt(w,e.clientX,e.clientY,14);
+    const mode=dirs?'size':e.target.closest('.bar')?'move':null;
+    if(mode){e.preventDefault();startGrab(w,mode,e.clientX,e.clientY,'touch',dirs)}
   });
   focusWin(w);placeWin(w);appear(w);
 }
-function startGrab(w,mode,x,y,by){focusWin(w);winGrab={w,mode,x,y,by,ox:w.x,oy:w.y,ow:w.w,oh:w.h}}
+function startGrab(w,mode,x,y,by,dirs){focusWin(w);winGrab={w,mode,x,y,by,dirs,ox:w.x,oy:w.y,ow:w.w,oh:w.h,px:w.px,py:w.py}}
 function moveGrab(x,y,gain){
-  const g=winGrab,w=g.w,dx=(x-g.x)*gain,dy=(y-g.y)*gain,W=innerWidth,H=innerHeight,c=(v,a,b)=>Math.max(a,Math.min(v,b));
-  if(g.mode==='move'){w.x=c(g.ox+dx,40,W-40);w.y=c(g.oy+dy,40+w.h/2,H-80+w.h/2)}
-  else{ // 左上を固定してサイズ変更
-    w.w=c(g.ow+dx,200,W-16);w.h=c(g.oh+dy,160,H*0.7);
-    w.x=g.ox+(w.w-g.ow)/2;w.y=g.oy+(w.h-g.oh)/2;
+  const g=winGrab,w=g.w,dx=(x-g.x)*gain,dy=(y-g.y)*gain,W=innerWidth,H=innerHeight;
+  if(g.mode==='pan'){w.px=g.px+dx;w.py=g.py+dy;applyView(w)}
+  else if(g.mode==='move'){w.x=lim(g.ox+dx,40,W-40);w.y=lim(g.oy+dy,40+w.h/2,H-80+w.h/2)}
+  else{ // つかんだ端だけを動かし、反対側は固定
+    const [sx,sy]=g.dirs;
+    w.w=lim(g.ow+sx*dx,200,W-16);w.h=lim(g.oh+sy*dy,200,H*0.85);
+    w.x=g.ox+sx*(w.w-g.ow)/2;w.y=g.oy+sy*(w.h-g.oh)/2;
+    applyView(w);
   }
 }
 const winEnd=()=>{winGrab=null};
@@ -750,9 +769,18 @@ let wasPinch=false,pinchWin=false;
 function winPinch(p,pinch,firm){
   const x=(p[4].x+p[8].x)/2,y=(p[4].y+p[8].y)/2;
   if(pinch&&!wasPinch){
-    const hit=document.elementFromPoint(x,y),box=hit?.closest('.win'),w=wins.find(o=>o.box===box);
+    const hit=document.elementFromPoint(x,y),top=hit?.closest('.win');
+    let w=wins.find(o=>o.box===top),dirs=null;
+    // 端は少し外側をつまんでも反応する
+    for(const o of w?[w]:shown().sort((a,b)=>b.pos.style.zIndex-a.pos.style.zIndex)){
+      dirs=hit?.closest('.bar')?null:edgeAt(o,x,y,28);if(dirs){w=o;break}
+    }
+    if(hit?.closest('#menu button'))w=null;
     pinchWin=!!w;
-    if(w){focusWin(w);const mode=hit.closest('.grip')?'size':hit.closest('.bar')?'move':null;if(mode)startGrab(w,mode,p[5].x,p[5].y,'hand')}
+    if(w){
+      focusWin(w);
+      if(!hit?.closest('.bar a,.bar button,.voice,form'))startGrab(w,dirs?'size':!hit?.closest('.bar')&&w.z>1?'pan':'move',p[5].x,p[5].y,'hand',dirs);
+    }
   }
   wasPinch=pinch;
   if(pinch&&winGrab?.by==='hand'&&firm)moveGrab(p[5].x,p[5].y,1.3);
@@ -811,4 +839,57 @@ function voiceBar(w){
   mic.onclick=()=>listen(w,mic);
   lang.onclick=()=>{voiceLang=voiceLang==='ja-JP'?'en-US':'ja-JP';lang.textContent=voiceLang==='ja-JP'?'日本語':'English'};
 }
+// ===== 端を引いてサイズ変更、中身の拡大・移動 =====
+const lim=(v,a,b)=>Math.max(a,Math.min(v,b));
+function edgeAt(w,x,y,m){
+  const r=w.box.getBoundingClientRect();
+  if(x<r.left-m||x>r.right+m||y<r.top-m||y>r.bottom+m)return null;
+  const sx=x<r.left+m?-1:x>r.right-m?1:0,sy=y<r.top+m?-1:y>r.bottom-m?1:0;
+  return sx||sy?[sx,sy]:null;
+}
+function applyView(w){
+  const mx=(w.z-1)*w.body.offsetWidth/2,my=(w.z-1)*w.body.offsetHeight/2;
+  w.px=lim(w.px,-mx,mx);w.py=lim(w.py,-my,my);
+  w.body.style.transform=`translate(${w.px}px,${w.py}px) scale(${w.z})`;
+}
+function setZoom(w,z){w.z=lim(z,1,3);applyView(w)}
+// VIEWを押している間は、指2本で拡大縮小、1本で移動できる
+function touchView(w,shield){
+  const pts=new Map();let base=null;
+  const two=()=>{const [a,b]=[...pts.values()];return Math.hypot(a.x-b.x,a.y-b.y)||1};
+  const rebase=()=>{const a=pts.values().next().value;base=pts.size===2?{d:two(),z:w.z}:a?{x:a.x,y:a.y,px:w.px,py:w.py}:null};
+  shield.onpointerdown=e=>{e.stopPropagation();focusWin(w);shield.setPointerCapture?.(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});rebase()};
+  shield.onpointermove=e=>{
+    if(!pts.has(e.pointerId))return;
+    pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pts.size===2)setZoom(w,base.z*two()/base.d);
+    else{w.px=base.px+e.clientX-base.x;w.py=base.py+e.clientY-base.y;applyView(w)}
+  };
+  shield.onpointerup=shield.onpointercancel=e=>{pts.delete(e.pointerId);rebase()};
+}
+// 手の拡大縮小: 親指と人差し指でL字を作り、開くと拡大・閉じると縮小。止めると確定
+let zoom=null,zoomWait=null,zoomDone=false;
+function handZoom(p,world,t){
+  const q=world?.length===21?world:p,size=d3(q[0],q[9])||1,ext=i=>d3(q[i],q[0])/(d3(q[i-2],q[0])||1);
+  const pose=ext(8)>1.05&&[12,16,20].every(i=>ext(i)<1.05),spread=d3(q[4],q[8])/size;
+  if(!pose){zoom=zoomWait=null;zoomDone=false;return false}
+  if(zoom){
+    if(!wins.includes(zoom.w)){zoom=null;return false}
+    setZoom(zoom.w,zoom.w.z+(zoom.z*Math.max(0.15,spread)/zoom.s-zoom.w.z)*0.4);
+    if(Math.abs(spread-zoom.ref)>0.08){zoom.ref=spread;zoom.still=t}
+    else if(t-zoom.still>800){zoom=null;zoomDone=true}
+    return true;
+  }
+  const hit=document.elementFromPoint(p[8].x,p[8].y),view=hit?.closest('.win .view');
+  const w=view&&!hit.closest('a,button')?wins.find(o=>o.box.contains(view)):null;
+  if(!w||zoomDone||d3(q[4],q[5])/size<0.6){zoomWait=null;return false}
+  zoomWait??=t;
+  if(t-zoomWait<300)return false;
+  focusWin(w);zoom={w,s:spread,ref:spread,z:w.z,still:t};zoomWait=null;return true;
+}
+document.addEventListener('click',e=>{
+  const a=e.target.closest?.('.win a');if(!a||e.isTrusted)return;
+  e.preventDefault();const tab=window.open(a.href,'_blank');
+  if(tab)tab.opener=null;else $('info').textContent='Safari needs a finger tap to open this link';
+});
 </script></body></html>
