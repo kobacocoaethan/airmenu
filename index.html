@@ -727,6 +727,7 @@ function focusWin(w){
 }
 const shown=()=>wins.filter(w=>!w.min);
 function minimize(w){
+  stopVoice();
   w.min=true;w.pos.hidden=true;
   const b=el('button','',dock,w.title);
   b.onclick=()=>{
@@ -734,7 +735,7 @@ function minimize(w){
     w.from=lastTip;b.remove();w.min=false;w.pos.hidden=false;focusWin(w);appear(w);
   };
 }
-function closeWin(w){rec?.abort();w.pos.remove();wins.splice(wins.indexOf(w),1)}
+function closeWin(w){stopVoice();w.pos.remove();wins.splice(wins.indexOf(w),1)}
 // 中央の円から、ウィンドウの定位置へ広がる
 function appear(w){
   const from=w.from||{x:innerWidth/2,y:innerHeight/2},dx=from.x-w.x,dy=from.y-w.y;
@@ -859,10 +860,13 @@ function listen(w,mic){
   const r=rec=new Speech();let heard='';
   r.lang=voiceLang;r.interimResults=true;
   const say=m=>{w.body.innerHTML='';el('p','note',w.body,m)};
-  const end=()=>{rec=null;mic.textContent='🎤 SPEAK';session('playback')};
+  let limit,quiet;
+  const end=()=>{clearTimeout(limit);clearTimeout(quiet);if(rec===r)rec=null;mic.textContent='🎤 SPEAK';session('playback')};
+  stopVoice=()=>{if(rec!==r)return;heard='';r.onresult=null;r.abort();end()};
   r.onresult=e=>{
     heard=[...e.results].map(x=>x[0].transcript).join('');
     say(heard);
+    clearTimeout(quiet);quiet=setTimeout(()=>r.stop(),1800); // 話し終わって少ししたら停止
   };
   r.onerror=e=>{heard='';say(e.error==='not-allowed'||e.error==='service-not-allowed'
     ?'Tap SPEAK with your finger and allow the microphone. Also turn on Siri or Dictation'
@@ -870,8 +874,14 @@ function listen(w,mic){
   r.onend=()=>{end();if(heard.trim()&&wins.includes(w))search(w,heard.trim())};
   session('play-and-record'); // 再生専用のままだとマイクが使えない
   mic.textContent='■ STOP';say('Listening…');
+  limit=setTimeout(()=>r.stop(),12000); // 長くても12秒で停止
   try{r.start()}catch(e){end();say('Tap SPEAK with your finger')}
 }
+// ページを閉じる・隠す・他のアプリに移る時は、すぐにマイクを切る
+let stopVoice=()=>{};
+addEventListener('pagehide',()=>stopVoice());
+addEventListener('beforeunload',()=>stopVoice());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopVoice()});
 function voiceBar(w){
   const row=el('div','voice',w.box),mic=el('button','',row,'🎤 SPEAK'),lang=el('button','',row,voiceLang==='ja-JP'?'日本語':'English');
   mic.onclick=()=>listen(w,mic);
