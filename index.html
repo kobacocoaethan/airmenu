@@ -126,6 +126,12 @@ body,button,.page{font-family:"SAO UI","Hiragino Sans","Yu Gothic",sans-serif}
 .win .grip{position:absolute;right:0;bottom:0;width:34px;height:34px;touch-action:none;background:linear-gradient(135deg,transparent 60%,#55585c 60% 64%,transparent 64% 74%,#55585c 74% 78%,transparent 78%)}
 #dock{z-index:110;left:0;right:0;bottom:calc(108px + env(safe-area-inset-bottom,0px));display:flex;justify-content:center;gap:8px}
 #dock button{pointer-events:auto;padding:10px 12px}
+.win .voice{display:flex;gap:6px;padding:0 8px 6px}
+.win .voice button{padding:8px 12px;border:1px solid #9a9ca0}
+.win .voice button:first-child{flex:1;text-align:center}
+.win .body{overflow:auto;gap:6px}
+.win .query{margin:4px 0;text-align:center;font-size:14px}
+.win .go{display:block;flex:none;text-align:center;text-decoration:none;color:#333639;font-size:13px;padding:9px;border:1px solid #77797d;background:#eeeff1}
 </style></head><body>
 <video id="video" playsinline muted></video>
 <canvas id="fx"></canvas><div id="menu"></div><button id="lock" hidden>SPACE LOCK: ON</button><button id="swap" hidden>REAR CAMERA</button><div id="cursor"></div>
@@ -204,7 +210,7 @@ function toScreen(pt,vw,vh,W,H,mirror=true){
 /*END*/
 
 // メニューの中身(ここを書き換えれば自分用にできる)
-const MENU={STATUS:['PROFILE','LEVEL','STATS'],MESSAGES:['FRIENDS','MESSAGES','ALERTS'],MAP:['LOCATION','TARGET','NEARBY'],ITEMS:['INVENTORY','EQUIP','DETAILS'],SETTINGS:['GRAPHICS','SOUND','CONTROLS'],WINDOWS:['YOUTUBE','GOOGLE','URL']};
+const MENU={STATUS:['PROFILE','LEVEL','STATS'],MESSAGES:['FRIENDS','MESSAGES','ALERTS'],MAP:['LOCATION','TARGET','NEARBY'],ITEMS:['INVENTORY','EQUIP','DETAILS'],SETTINGS:['GRAPHICS','SOUND','CONTROLS'],WINDOWS:['VOICE','YOUTUBE','GOOGLE','URL']};
 const $=id=>document.getElementById(id);
 const ICON={WINDOWS:'M3 5h18v14H3zM3 9h18',STATUS:'M12 4a4 4 0 110 8 4 4 0 010-8M4 21c1-9 15-9 16 0',MESSAGES:'M3 6h18v12H3zl9 7 9-7',MAP:'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15',ITEMS:'M5 8h14l1 13H4zM9 8V5h6v3',SETTINGS:'M4 7h16M4 17h16M9 4v6M15 14v6'};
 // 自分のアイコン画像を使う場合は '' の中にファイル名を書く
@@ -696,7 +702,7 @@ function minimize(w){
     b.remove();w.min=false;w.pos.hidden=false;focusWin(w);appear(w);
   };
 }
-function closeWin(w){w.pos.remove();wins.splice(wins.indexOf(w),1)}
+function closeWin(w){rec?.abort();w.pos.remove();wins.splice(wins.indexOf(w),1)}
 // 中央の円から、ウィンドウの定位置へ広がる
 function appear(w){
   const dx=innerWidth/2-w.x,dy=innerHeight/2-w.y;
@@ -705,20 +711,21 @@ function appear(w){
 function createWindow(kind){
   if(shown().length>=LIMIT){$('info').textContent='Up to 3 windows. Close or minimize one';return}
   const n=shown().length,W=innerWidth,H=innerHeight;
-  const w={id:++winId,title:kind+' '+winId,min:false,q0:null,w:Math.min(320,W-60),h:250,x:W/2+(n-1)*24,y:H*0.34+n*56};
+  const w={id:++winId,title:kind+' '+winId,min:false,q0:null,w:Math.min(320,W-60),h:300,x:W/2+(n-1)*24,y:H*0.34+n*56};
   w.pos=el('div','winpos',layer);w.box=el('div','win',w.pos);
   const bar=el('div','bar',w.box);el('span','',bar,w.title);
   w.link=el('a','',bar,'↗');w.link.target='_blank';w.link.rel='noopener noreferrer';w.link.href='https://www.google.com/';
   const mini=el('button','',bar,'–'),close=el('button','',bar,'×');
   mini.onclick=()=>minimize(w);close.onclick=()=>closeWin(w);
-  if(kind!=='GOOGLE'){
+  voiceBar(w);
+  if(kind!=='GOOGLE'&&kind!=='VOICE'){
     const form=el('form','',w.box),input=el('input','',form);el('button','',form,'GO');
     input.placeholder=kind==='YOUTUBE'?'Paste a YouTube link':'https://';input.inputMode='url';input.autocapitalize='off';
-    form.onsubmit=e=>{e.preventDefault();input.blur();load(w,input.value)};
+    form.onsubmit=e=>{e.preventDefault();input.blur();const v=input.value.trim();if(/^\S+\.\S+$/.test(v))load(w,v);else if(v)search(w,v)};
   }
   w.body=el('div','body',w.box);el('i','grip',w.box);
   wins.push(w);
-  if(kind==='GOOGLE')load(w,'google.com');else el('p','note',w.body,'Tap the box above and paste a link');
+  el('p','note',w.body,'Tap SPEAK and say what to search');
   w.box.addEventListener('pointerdown',e=>{
     focusWin(w);
     const mode=e.target.classList.contains('grip')?'size':e.target.closest('.bar')&&!e.target.closest('a,button')?'move':null;
@@ -765,4 +772,43 @@ function placeWin(w){
   s.transform=`translate3d(${W/2}px,${H/2}px,${F}px) matrix3d(${a},${-d},${g},0,${-b},${e},${-h},0,${c},${-f},${i},0,0,0,0,1) translate3d(${X}px,${Y}px,${-F}px) translate(${-w.w/2}px,${-w.h/2}px)`;
 }
 (function winLoop(now){if(now)smooth(now);wins.forEach(placeWin);requestAnimationFrame(winLoop)})();
+// ===== 音声検索 =====
+const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+let voiceLang='ja-JP',rec=null;
+const session=type=>{try{if(navigator.audioSession)navigator.audioSession.type=type}catch(e){}};
+// 検索結果の行き先を大きなボタンで出す
+function search(w,q){
+  const body=w.body,enc=encodeURIComponent(q),google='https://www.google.com/search?q='+enc;
+  body.innerHTML='';w.link.href=google;
+  el('p','query',body,'“'+q+'”');
+  for(const [name,url] of [['Google ↗',google],['YouTube ↗','https://www.youtube.com/results?search_query='+enc]]){
+    const a=el('a','go',body,name);a.href=url;a.target='_blank';a.rel='noopener noreferrer';
+  }
+  const here=el('button','go',body,'Wikipedia here');
+  here.onclick=()=>load(w,`https://${voiceLang.slice(0,2)}.m.wikipedia.org/w/index.php?search=${enc}`);
+}
+function listen(w,mic){
+  if(!Speech)return void el('p','note',(w.body.innerHTML='',w.body),'Voice input is not supported here. Open in Safari');
+  if(rec){rec.stop();return}
+  const r=rec=new Speech();let heard='';
+  r.lang=voiceLang;r.interimResults=true;
+  const say=m=>{w.body.innerHTML='';el('p','note',w.body,m)};
+  const end=()=>{rec=null;mic.textContent='🎤 SPEAK';session('playback')};
+  r.onresult=e=>{
+    heard=[...e.results].map(x=>x[0].transcript).join('');
+    say(heard);
+  };
+  r.onerror=e=>{heard='';say(e.error==='not-allowed'||e.error==='service-not-allowed'
+    ?'Tap SPEAK with your finger and allow the microphone. Also turn on Siri or Dictation'
+    :'Could not hear you ('+e.error+'). Try again')};
+  r.onend=()=>{end();if(heard.trim()&&wins.includes(w))search(w,heard.trim())};
+  session('play-and-record'); // 再生専用のままだとマイクが使えない
+  mic.textContent='■ STOP';say('Listening…');
+  try{r.start()}catch(e){end();say('Tap SPEAK with your finger')}
+}
+function voiceBar(w){
+  const row=el('div','voice',w.box),mic=el('button','',row,'🎤 SPEAK'),lang=el('button','',row,voiceLang==='ja-JP'?'日本語':'English');
+  mic.onclick=()=>listen(w,mic);
+  lang.onclick=()=>{voiceLang=voiceLang==='ja-JP'?'en-US':'ja-JP';lang.textContent=voiceLang==='ja-JP'?'日本語':'English'};
+}
 </script></body></html>
