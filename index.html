@@ -130,7 +130,7 @@ function createSwiper(){
           if(dy>H*0.11&&Math.abs(dx)>H*0.07&&t-q.t<=400){cool=t+1100;hist=[];return {dir:'diag',from:q}}
           continue;
         }
-        const dir=dy>H*(open?0.09:0.17)&&(open||t-q.t<=450)&&dy>Math.abs(dx)*1.3?'down':
+        const dir=dy>H*(open?0.09:0.15)&&(open||t-q.t<=450)&&dy>Math.abs(dx)*(open?1.3:1)?'down':
           Math.abs(dx)>W*0.2&&(!open||t-q.t<=300)&&Math.abs(dx)>Math.abs(dy)*1.4?(dx<0?'left':'right'):null;
         if(dir){cool=t+1100;hist=[];return {dir,from:q}}
       }
@@ -139,27 +139,32 @@ function createSwiper(){
   };
 }
 function createGesture(){
-  const sw=createSwiper();let born=null,lapse=0,palmSeen=0,palmAt=null,fistAt=null,pinch=0,scroll=false,cur=null;
+  const sw=createSwiper();let born=null,armed=0,lapse=0,palmSeen=0,palmAt=null,fistAt=null,pinch=0,scroll=false,cur=null;
   return {
-    reset(){born=null;sw.reset();palmAt=fistAt=cur=null;pinch=0;scroll=false},
+    reset(){born=null;armed=0;sw.reset();palmAt=fistAt=cur=null;pinch=0;scroll=false},
     update(p,t,h,w,open,world){
       const q=world?.length===21?world:p, scale=d3(q[0],q[9])||1;
       const ext=i=>d3(q[i],q[0])/(d3(q[i-2],q[0])||1);
       const ratio=d3(q[4],q[8])/scale;
       // つまむとスクロール(2コマで開始、少し離せば終了)
-      const grip=!scroll&&[8,12,16,20].every(i=>ext(i)<0.9);
-      if(!scroll){pinch=!grip&&ratio<0.33?pinch+1:0;scroll=pinch>=2}
+      const folded=d(p[8],p[0])<d(p[5],p[0])*1.2;
+      const grip=!scroll&&folded&&[8,12,16,20].every(i=>ext(i)<0.9);
+      if(!scroll){pinch=!grip&&ratio<0.33&&[12,16,20].filter(i=>ext(i)>1.05).length>=2?pinch+1:0;scroll=pinch>=2}
       else if(ratio>0.48){scroll=false;pinch=0}
       // 4本中3本が伸びていれば手のひら。0.2秒までの判定抜けは無視する
       const palm=!scroll&&[8,12,16,20].filter(i=>ext(i)>1.05).length>=3;
       if(palm){palmAt??=t;palmSeen=t}else if(t-palmSeen>200)palmAt=null;
-      const curled=grip||!scroll&&ratio>0.45&&[8,12,16,20].every(i=>ext(i)<0.95);
+      const curled=grip||!scroll&&folded&&ratio>0.45&&[8,12,16,20].every(i=>ext(i)<0.95);
       fistAt=curled?fistAt??t:null;
       // 人差し指だけのスワイプ: 閉じている時は開く、開いている時は斜め振り下ろしだけ
-      const point=!scroll&&(open?ext(8)>1.1&&ext(12)<1.05:ext(8)>1.1&&ext(16)<1.05&&ext(20)<1.05);
       born??=t;
+      let track=!scroll&&ext(8)>1.1&&ext(12)<1.05; // 開いている時(斜め払い用)
+      if(!open){
+        if(ext(8)>1.05&&ext(16)<1.1&&ext(20)<1.1&&t-born>=350)armed=t+600;
+        track=t<=armed;
+      }else armed=0;
       let swipe=null;
-      if(point&&(open||t-born>=350)){lapse=0;swipe=sw.push(p[8].x,p[8].y,t,w,h,open)}else if(++lapse>2)sw.reset();
+      if(track){lapse=0;swipe=sw.push(p[8].x,p[8].y,t,w,h,open)}else if(++lapse>2)sw.reset();
       if(open&&swipe&&swipe.dir!=='diag')swipe=null;
       // カーソルは人差し指の指先。小さな揺れは強く抑え、大きな動きは素早く追う
       if(!cur)cur={x:p[8].x,y:p[8].y};
@@ -346,7 +351,7 @@ let fingertip=null;
 function onSwipe(s){
   if(!isOpen()){
     const right=s.from.x>=innerWidth/2;
-    if(s.dir==='down'){const at=fingertip||s.from;openMenu(at.x,at.y,fingertip)}
+    if(s.dir==='down'){const at=fingertip||s.from;openMenu(s.from.x,at.y,fingertip)}
   }
   else if(s.dir==='down'||!wheel)return;
   else if(s.dir==='diag')dropMenu();
@@ -431,7 +436,7 @@ function createDwell(){
 }
 const dwell=createDwell();
 // ===== グーでつかんで引き下ろすと閉じる =====
-let grab=null,reopenAt=0;
+let grab=null,reopenAt=0,curlSince=null,openedAt=-1e9;
 function endPull(){
   if(!grab)return;
   grab=null;const m=$('menu');
@@ -439,8 +444,9 @@ function endPull(){
 }
 function pullMenu(curled,y,t){
   if(!wheel||wheel.out||$('menu').classList.contains('fall'))return;
-  if(!curled){if(grab&&t-grab.seen>200)endPull();return} // 一瞬の判定抜けは無視
-  if(!grab){grab={y,seen:t};beep(520)}
+  if(!curled){curlSince=null;if(grab&&t-grab.seen>200)endPull();return} // 一瞬の判定抜けは無視
+  curlSince??=t;
+  if(!grab){if(t-curlSince<250)return;grab={y,seen:t};beep(520)}
   grab.seen=t;
   const m=$('menu'),need=innerHeight*0.16,pull=Math.max(0,y-grab.y),p=Math.min(1,pull/need);
   m.style.transition='transform .08s linear';
@@ -469,14 +475,14 @@ function onHand(points,t,world){
     
   }else if(wheel){
     if(r.follow){wheel.tx=anchor.x;wheel.ty=anchor.y}
-    pullMenu(r.curled,anchor.y,t);
+    if(t-openedAt>800)pullMenu(r.curled,anchor.y,t);
   }
-  if(r.scroll)scrollDrag(r.cursor.y,t);else scrollEnd();
+  if(r.scroll&&t-openedAt>800)scrollDrag(r.cursor.y,t);else scrollEnd();
   // 手のひら全開(追従中)・スクロール中・握っている間はゲージを進めない
-  dwell.update(t,r.cursor,isOpen()&&!!wheel&&!wheel.out&&!r.palm&&!r.scroll&&!r.curled&&Math.abs(wheel.vel)<30);
+  dwell.update(t,r.cursor,t-openedAt>800&&isOpen()&&!!wheel&&!wheel.out&&!r.palm&&!r.scroll&&!r.curled&&Math.abs(wheel.vel)<30);
   setHover(dwell.target);
   fingertip={x:points[8].x,y:points[8].y};
-  if(r.swipe){dwell.reset();onSwipe(r.swipe)}
+  if(r.swipe){dwell.reset();const was=isOpen();onSwipe(r.swipe);if(!was&&isOpen())openedAt=t}
 }
 let facing='user',seen=0,seenAt=0;
 const stream=f=>navigator.mediaDevices.getUserMedia({video:{facingMode:f,width:{ideal:1280}},audio:false});
@@ -487,7 +493,7 @@ async function rebuild(){
   busy=true;
   try{model?.close()}catch(e){}
   model=null;
-  try{model=await build(fails>=2);$('msg').textContent=facing==='user'?'Show your hand to the camera':'Rear camera: show the back of your hand, 30-50 cm away, wrist included'}
+  try{model=await build(fails>=2);$('msg').textContent=facing==='user'?'Show your hand to the camera':'Rear camera: keep your hand 30-50 cm away'}
   catch(e){$('msg').textContent='Hand tracking could not restart. Reload the page'}
   busy=false;
 }
