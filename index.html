@@ -789,7 +789,11 @@ function moveGrab(x,y,gain){
   const g=winGrab,w=g.w,dx=(x-g.x)*gain,dy=(y-g.y)*gain,W=innerWidth,H=innerHeight;
   if(g.mode==='scroll'){w.body.scrollTop=g.st-dy}
   else if(g.mode==='pan'){w.px=g.px+dx;w.py=g.py+dy;applyView(w)}
-  else if(g.mode==='move'){w.x=lim(g.ox+dx,40,W-40);w.y=lim(g.oy+dy,40+w.h/2,H-80+w.h/2)}
+  else if(g.mode==='move'){
+    const free=locked(); // 空間固定中は、端末を上に向ければ見える位置まで置ける
+    w.x=lim(g.ox+dx,free?-W:40,free?2*W:W-40);
+    w.y=lim(g.oy+dy,free?-H:80-w.h/2,free?2*H:H-80+w.h/2);
+  }
   else{ // つかんだ端だけを動かし、反対側は固定
     const [sx,sy]=g.dirs;
     w.w=lim(g.ow+sx*dx,200,W-16);w.h=lim(g.oh+sy*dy,200,H*0.85);
